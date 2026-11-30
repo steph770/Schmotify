@@ -1,0 +1,53 @@
+# Plattenwand
+
+Albumcover-Wand für die eigene MP3-Sammlung in pCloud. Die App zeigt nur Alben als Cover-Raster, mit frei wählbarer Spaltenzahl (auch per Zwei-Finger-Zoom) und Filtern nach Genre, Jahr und Artist. Die Musik wird direkt aus pCloud gestreamt.
+
+Damit die Cover sofort da sind, liest ein PC-Programm (`indexer.html`) einmal alle Tags und Cover aus und packt sie in eine Bibliotheksdatei. Die App speichert die verkleinerten Cover am Handy und lädt nur noch die Musik aus pCloud.
+
+## Einrichtung (einmalig)
+
+### 1. Auf GitHub Pages stellen
+1. Neues Repository anlegen, z. B. `plattenwand`.
+2. Alle Dateien aus diesem Ordner hochladen.
+3. Settings → Pages → Branch `main`, Ordner `/ (root)` → Save.
+4. Nach ca. 1 Minute läuft die App unter `https://<github-name>.github.io/plattenwand/`.
+
+### 2. pCloud-App registrieren
+Die App braucht eine eigene „Client-ID“, damit du dich mit dem offiziellen pCloud-Login anmelden kannst. Dein Passwort sieht die App dabei nie.
+1. Im Browser bei pCloud anmelden und https://docs.pcloud.com/my_apps/ öffnen.
+2. Neue App anlegen, Name z. B. „Plattenwand“, Zugriff auf deine Dateien erlauben (Lesen reicht).
+3. Bei **Redirect URIs** genau die Adresse eintragen, die die Plattenwand unter Einstellungen → pCloud anzeigt (z. B. `https://<github-name>.github.io/plattenwand/`).
+4. Die **Client-ID** kopieren.
+
+### 3. Bibliothek am PC einlesen
+1. Am PC in Chrome oder Edge `https://<github-name>.github.io/plattenwand/indexer.html` öffnen.
+2. Den Musikordner über das pCloud-Laufwerk wählen (z. B. `P:\Musik`). Der Pfad in pCloud (`/Musik`) wird vorgeschlagen, bitte prüfen.
+3. Zuerst den **Probelauf** machen: Er zeigt nach den ersten 400 Titeln, ob Cover in den MP3s stecken oder als `folder.jpg` daneben liegen.
+4. Dann komplett einlesen. Bei ca. 500 GB über das pCloud-Laufwerk kann das eine bis mehrere Stunden dauern, weil von jeder Datei der Anfang geladen wird.
+5. Die Datei `plattenwand-bibliothek.pwb` in den pCloud-Musikordner speichern.
+
+### 4. Am Handy
+1. Die App-Adresse in Chrome öffnen → Menü → „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.
+2. Einstellungen (⋮) → Client-ID eintragen → „Mit pCloud verbinden“.
+3. „Aus pCloud laden“ tippen. Falls das blockiert wird: die `.pwb`-Datei in der pCloud-App aufs Handy laden und „Datei wählen …“ nehmen.
+
+## Bedienung
+- **Zwei Finger** auf dem Raster: Spalten mehr oder weniger (1 bis 12). Alternativ die beiden Raster-Knöpfe oben.
+- **Filter-Knopf** (links oben): Sortierung, Genre, Jahrzehnt bzw. Jahr von/bis, Artist. Aktive Filter erscheinen als Chips und lassen sich mit × entfernen.
+- **Lupe**: Suche nach Album oder Artist.
+- **Cover antippen**: Albumansicht mit Titelliste. Artist, Jahr und Genre dort antippen filtert direkt danach.
+- Steuerung beim Abspielen: Mini-Player unten, Benachrichtigung und Sperrbildschirm (Media Session), Kopfhörertasten.
+- Einstellungen: Abstand zwischen Covern, Titel auf den Covern, runde Ecken, Vollbild.
+
+## Bibliothek aktualisieren
+Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in der App laden.
+
+## Grenzen
+- Nur MP3 (andere Formate zählt der Indexer, überspringt sie aber).
+- Kein Homescreen-Widget (geht mit Web-Apps nicht), Steuerung über Benachrichtigung und Sperrbildschirm.
+- Musik wird gestreamt, unterwegs fallen also mobile Daten an.
+
+## Dateien
+- `index.html` - die App
+- `indexer.html` - Bibliothek einlesen (am PC)
+- `sw.js`, `manifest.webmanifest`, `icon-*.png` - Installation als App und Offline-Start
