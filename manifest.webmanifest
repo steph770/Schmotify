@@ -1,6 +1,6 @@
 {
-  "name": "Plattenwand",
-  "short_name": "Plattenwand",
+  "name": "Schmotify",
+  "short_name": "Schmotify",
   "description": "Albumcover-Wand für die eigene MP3-Sammlung in pCloud",
   "start_url": "./",
   "scope": "./",

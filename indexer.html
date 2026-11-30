@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Plattenwand - Bibliothek einlesen</title>
+<title>Schmotify - Bibliothek einlesen</title>
 <style>
   :root { --bg:#111214; --card:#1b1d21; --line:#2c2f35; --fg:#e9e9ea; --mut:#9a9ca3; --acc:#f2a541; --ok:#6cc58a; --bad:#e8716b; }
   * { box-sizing: border-box; }
@@ -39,7 +39,7 @@
 </head>
 <body>
 <main>
-  <h1>Platten<span>wand</span> · Bibliothek einlesen</h1>
+  <h1>Schmo<span>tify</span> · Bibliothek einlesen</h1>
   <p class="sub">Läuft am PC in Chrome oder Edge. Liest Tags und Cover deiner MP3s und packt alles in eine Bibliotheksdatei für die Handy-App. Die Musik selbst bleibt, wo sie ist.</p>
 
   <div class="card">
@@ -90,7 +90,7 @@
   <div class="card">
     <h2><span class="step">4</span>Bibliotheksdatei speichern</h2>
     <p class="hint">Speichere die Datei in deinen pCloud-Musikordner. In der Handy-App lädst du sie dann unter Einstellungen → Bibliothek.</p>
-    <button id="save" disabled>plattenwand-bibliothek.pwb speichern</button>
+    <button id="save" disabled>schmotify-bibliothek.pwb speichern</button>
     <span id="saveInfo" class="hint"></span>
   </div>
 </main>
@@ -504,7 +504,7 @@ $('save').onclick = async () => {
   const json = new TextEncoder().encode(JSON.stringify({ v: 1, created: Date.now(), basePath: base, coverSize: +$('coverSize').value, albums }));
   const hdr = new Uint8Array(8); hdr.set([0x50, 0x57, 0x42, 0x31]); new DataView(hdr.buffer).setUint32(4, json.length, true);
   const blob = new Blob([hdr, json, ...parts], { type: 'application/octet-stream' });
-  const name = 'plattenwand-bibliothek.pwb';
+  const name = 'schmotify-bibliothek.pwb';
   $('saveInfo').textContent = ` ${(blob.size / 1048576).toFixed(1)} MB`;
   if (window.showSaveFilePicker) {
     try {

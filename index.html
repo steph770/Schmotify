@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b0b0c">
-<title>Plattenwand</title>
+<title>Schmotify</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <style>
@@ -163,7 +163,7 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <header id="top">
   <div class="bar">
     <button class="ib" id="btnFilter" aria-label="Filter"><svg viewBox="0 0 24 24"><path d="M3 5h18M6 12h12M10 19h4"/></svg><span class="badge" id="fBadge" hidden></span></button>
-    <div id="count">Plattenwand</div>
+    <div id="count">Schmotify</div>
     <button class="ib" id="btnSearch" aria-label="Suche"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
     <button class="ib" id="btnMinus" aria-label="Größere Cover"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/></svg></button>
     <button class="ib" id="btnPlus" aria-label="Kleinere Cover"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
@@ -178,7 +178,7 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 
 <div id="empty">
   <div class="welcome">
-    <h1>Platten<span>wand</span></h1>
+    <h1>Schmo<span>tify</span></h1>
     <p>Deine Alben als Coverwand, Musik direkt aus pCloud.</p>
     <ol>
       <li>Am PC die Bibliothek einlesen (<b>indexer.html</b>) und die Datei in pCloud speichern.</li>
@@ -239,7 +239,7 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <script>
 'use strict';
 /* =========================================================
-   Plattenwand - Albumcover-Player für eine MP3-Bibliothek in pCloud
+   Schmotify - Albumcover-Player für eine MP3-Bibliothek in pCloud
    ========================================================= */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -364,7 +364,7 @@ function activeFilterCount() { const f = S.f; return f.genres.length + f.artists
 
 function updateHeader() {
   const total = st.lib ? st.lib.albums.length : 0, n = st.view.length;
-  $('count').innerHTML = st.lib ? (n === total ? `${total} Alben` : `${n} <small>von ${total} Alben</small>`) + (st.lib.demo ? ' <small>· Demo</small>' : '') : 'Plattenwand';
+  $('count').innerHTML = st.lib ? (n === total ? `${total} Alben` : `${n} <small>von ${total} Alben</small>`) + (st.lib.demo ? ' <small>· Demo</small>' : '') : 'Schmotify';
   const c = activeFilterCount(); const b = $('fBadge'); b.hidden = !c; b.textContent = c;
   const chips = [];
   const f = S.f;
@@ -754,7 +754,7 @@ if ('mediaSession' in navigator) {
 /* ---------- Bibliothek importieren ---------- */
 async function importPack(blob, onProg) {
   const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-  if (String.fromCharCode(...head.slice(0, 4)) !== 'PWB1') throw new Error('Das ist keine Plattenwand-Bibliotheksdatei (.pwb)');
+  if (String.fromCharCode(...head.slice(0, 4)) !== 'PWB1') throw new Error('Das ist keine Schmotify-Bibliotheksdatei (.pwb)');
   const len = new DataView(head.buffer).getUint32(4, true);
   const meta = JSON.parse(await blob.slice(8, 8 + len).text());
   const base = 8 + len;
@@ -792,7 +792,7 @@ async function afterImport(lib) {
 function renderSettings() {
   const lib = st.lib;
   const libInfo = lib ? (lib.demo ? 'Demo-Bibliothek aktiv' : `${lib.albums.length} Alben · ${lib.albums.reduce((s, a) => s + a.tr.length, 0)} Titel · eingelesen am ${new Date(lib.created).toLocaleDateString('de-AT')}`) : 'Noch keine Bibliothek geladen';
-  const defLib = joinPath(S.basePath || (lib && !lib.demo && lib.basePath) || '/Musik', 'plattenwand-bibliothek.pwb');
+  const defLib = joinPath(S.basePath || (lib && !lib.demo && lib.basePath) || '/Musik', 'schmotify-bibliothek.pwb');
   $('settingsBody').innerHTML = `
     <div class="sec-t">Ansicht</div>
     <div class="set-row"><div>Spalten<small>Auch mit zwei Fingern zoomen</small></div><input type="range" id="sCols" min="1" max="12" value="${S.cols}" style="width:45%"><b id="sColsV" style="width:22px;text-align:right">${S.cols}</b></div>
