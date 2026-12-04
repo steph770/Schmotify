@@ -834,7 +834,7 @@ function renderSettings() {
   $('sBase').onchange = (e) => { let v = e.target.value.trim(); if (v && !v.startsWith('/')) v = '/' + v; S.basePath = v; LS.set('basePath', v); linkCache.clear(); renderSettings(); };
   $('sLibPath').onchange = (e) => { S.libPath = e.target.value.trim(); LS.set('libPath', S.libPath); };
   $('sLoadFile').onclick = () => $('sFile').click();
-  $('sFile').onchange = (e) => { const f = e.target.files[0]; if (f) runImport(() => Promise.resolve(f)); };
+  $('sFile').onchange = (e) => { const f = e.target.files[0]; if (f) runImport((onProg) => copyFile(f, onProg)); };
   $('sLoadCloud').onclick = () => runImport(downloadPackFromCloud);
   $('sDemo').onclick = () => { loadDemo(); closeSheet(); };
   if ($('sClear')) $('sClear').onclick = async () => { if (!confirm('Bibliothek und Cover vom Handy entfernen? Die Musik in pCloud bleibt.')) return; await DB.clearAll(); st.lib = null; st.stats = null; st.covers = new Map(); applyFilters(); renderSettings(); };
@@ -852,6 +852,22 @@ async function downloadPackFromCloud(onProg) {
   const total = +r.headers.get('content-length') || 0;
   const rd = r.body.getReader(); const chunks = []; let got = 0;
   for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; const mb = (got / 1048576).toFixed(0); onProg(total ? got / total * 0.5 : 0.25, total ? `Lade ${mb} / ${(total / 1048576).toFixed(0)} MB` : `Lade … ${mb} MB`); }
+  return new Blob(chunks);
+}
+// Datei einmal komplett und der Reihe nach einlesen. Android-Dateiauswahl (v. a. Cloud-Anbieter)
+// erlaubt oft kein springendes Lesen einzelner Abschnitte, daher erst eine Kopie im Speicher.
+async function copyFile(f, onProg) {
+  const total = f.size || 0, chunks = []; let got = 0;
+  try {
+    const rd = f.stream().getReader();
+    for (;;) {
+      const { done, value } = await rd.read(); if (done) break;
+      chunks.push(value); got += value.length;
+      onProg(total ? got / total * 0.5 : 0.25, `Lese Datei … ${(got / 1048576).toFixed(0)}${total ? ' / ' + (total / 1048576).toFixed(0) : ''} MB`);
+    }
+  } catch (e) {
+    throw new Error('Die Datei ließ sich nicht lesen (' + (e.message || e.name) + '). Lade sie in der pCloud-App zuerst aufs Handy herunter (Ordner „Download“) und wähle sie dann dort aus, nicht über pCloud in der Dateiauswahl.');
+  }
   return new Blob(chunks);
 }
 async function runImport(getBlob) {
