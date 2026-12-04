@@ -31,6 +31,16 @@ Die App braucht eine eigene „Client-ID“, damit du dich mit dem offiziellen p
 2. Einstellungen (⋮) → Client-ID eintragen → „Mit pCloud verbinden“.
 3. „Aus pCloud laden“ tippen. Falls das blockiert wird: die `.pwb`-Datei in der pCloud-App aufs Handy laden und „Datei wählen …“ nehmen.
 
+### 5. Vermittler bei Cloudflare (nötig zum Abspielen)
+pCloud erlaubt Web-Apps nicht, Musik-Links abzurufen, und bindet jeden Link an die IP-Adresse, die ihn angefordert hat. Ein kleiner, kostenloser Cloudflare Worker holt deshalb den Link und reicht die Musik direkt weiter.
+1. Auf https://dash.cloudflare.com ein kostenloses Konto anlegen.
+2. **Workers & Pages** → **Create** → **Create Worker** (Vorlage „Hello World“), Name `schmotify` → **Deploy**.
+3. **Edit code** → den gesamten Inhalt durch `worker.js` aus diesem Repo ersetzen → **Deploy**.
+4. Die Adresse des Workers kopieren (z. B. `https://schmotify.DEINNAME.workers.dev`).
+5. In Schmotify unter Einstellungen → pCloud bei „Vermittler“ einfügen → **Vermittler testen** sollte „läuft ✓“ zeigen.
+
+Der Worker speichert nichts. Dein pCloud-Zugang wird bei jedem Abruf mitgeschickt und nur an pCloud weitergegeben.
+
 ## Bedienung
 - **Zwei Finger** auf dem Raster: Spalten mehr oder weniger (1 bis 12). Alternativ die beiden Raster-Knöpfe oben.
 - **Filter-Knopf** (links oben): Sortierung, Genre, Jahrzehnt bzw. Jahr von/bis, Artist. Aktive Filter erscheinen als Chips und lassen sich mit × entfernen.
@@ -50,4 +60,5 @@ Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in der App
 ## Dateien
 - `index.html` - die App
 - `indexer.html` - Bibliothek einlesen (am PC)
+- `worker.js` - Vermittler für Cloudflare Workers
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` - Installation als App und Offline-Start

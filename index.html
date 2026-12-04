@@ -258,7 +258,7 @@ const S = {
   cols: LS.get('cols', 3), gap: LS.get('gap', 2), labels: LS.get('labels', false), round: LS.get('round', false),
   sort: LS.get('sort', 'artist'),
   f: Object.assign({ genres: [], artists: [], yFrom: 0, yTo: 0, q: '' }, LS.get('filters', {})),
-  clientId: LS.get('clientId', ''), auth: LS.get('auth', null), basePath: LS.get('basePath', ''), libPath: LS.get('libPath', '')
+  clientId: LS.get('clientId', ''), relay: LS.get('relay', ''), auth: LS.get('auth', null), basePath: LS.get('basePath', ''), libPath: LS.get('libPath', '')
 };
 const saveFilters = () => LS.set('filters', S.f);
 
@@ -646,9 +646,16 @@ const joinPath = (base, rel) => ((base && base !== '/') ? base.replace(/\/+$/, '
 function basePath() { return (S.basePath || (st.lib && st.lib.basePath) || '/').trim(); }
 
 const linkCache = new Map();
+function relayURL(path) {
+  return `${S.relay}/stream?host=${encodeURIComponent(apiHost())}&path=${encodeURIComponent(path)}&t=${encodeURIComponent(S.auth.token)}`;
+}
 async function trackURL(t) {
   if (st.lib && st.lib.demo) return demoAudio(t);
   const path = joinPath(basePath(), t.p);
+  if (S.relay) {
+    if (!S.auth) throw Object.assign(new Error('Nicht mit pCloud verbunden'), { code: 'auth' });
+    return relayURL(path);
+  }
   const c = linkCache.get(path); if (c && c.exp > Date.now()) return c.url;
   let j;
   // getfilelink ist bei pCloud für Web-Apps gesperrt, wenn ein fremder Referer mitkommt.
@@ -657,7 +664,10 @@ async function trackURL(t) {
     try { j = await api('getfilelink', { path }); }
     catch (e) { if (!/referer|referrer/i.test(e.message)) throw e; S.useAudioLink = true; }
   }
-  if (!j) j = await api('getaudiolink', { path, abitrate: 320 });
+  if (!j) {
+    try { j = await api('getaudiolink', { path, abitrate: 320 }); }
+    catch (e) { if (/referer|referrer/i.test(e.message)) throw new Error('pCloud sperrt Web-Apps. Bitte in den Einstellungen den Vermittler (Cloudflare Worker) eintragen.'); throw e; }
+  }
   const url = 'https://' + j.hosts[0] + j.path;
   linkCache.set(path, { url, exp: Date.now() + 60 * 60 * 1000 });
   return url;
@@ -698,8 +708,16 @@ function toggle() { if (!P.cur) return; if (audio.paused) audio.play().catch(() 
 audio.addEventListener('ended', () => { if (P.i + 1 < P.queue.length) next(); else { updatePlayIcons(); } });
 audio.addEventListener('play', updatePlayIcons);
 audio.addEventListener('pause', updatePlayIcons);
-audio.addEventListener('error', () => {
+audio.addEventListener('error', async () => {
   if (!P.cur || !audio.src) return;
+  if (S.relay && audio.src.startsWith(S.relay)) {
+    // Fehlermeldung des Vermittlers auslesen und anzeigen
+    let msg = 'Titel lässt sich nicht abspielen';
+    try { const r = await fetch(audio.src, { headers: { Range: 'bytes=0-1' }, referrerPolicy: 'no-referrer' }); if (!r.ok) { const j = await r.json().catch(() => null); msg = (j && j.error) || ('Vermittler-Fehler ' + r.status); } }
+    catch (e) { msg = 'Vermittler nicht erreichbar - Adresse prüfen'; }
+    toast(msg);
+    return;
+  }
   linkCache.clear();
   if (P.retried === P.i) { toast('Titel lässt sich nicht abspielen, springe weiter'); P.retried = -1; setTimeout(next, 800); return; }
   P.retried = P.i; toast('Stream-Fehler, Link wird erneuert …');
@@ -818,6 +836,9 @@ function renderSettings() {
     <input class="field" id="sCid" value="${esc(S.clientId)}" placeholder="z. B. AbCdEf123" autocomplete="off">
     <p class="note">Als Redirect-URI bei pCloud eintragen:<br><code>${esc(redirectUri())}</code></p>
     <div class="btnrow"><button class="btn small" id="sLogin">${S.auth ? 'Neu verbinden' : 'Mit pCloud verbinden'}</button>${S.auth ? '<button class="btn sec small" id="sLogout">Trennen</button>' : ''}</div>
+    <label class="note" for="sRelay" style="display:block;margin-top:14px">Vermittler (Cloudflare Worker), nötig zum Abspielen</label>
+    <input class="field" id="sRelay" value="${esc(S.relay)}" placeholder="https://schmotify.DEINNAME.workers.dev" autocomplete="off" inputmode="url">
+    <div class="btnrow" style="margin-top:8px"><button class="btn sec small" id="sRelayTest">Vermittler testen</button><span class="note" id="sRelayMsg"></span></div>
     <label class="note" for="sBase" style="display:block;margin-top:14px">Musikordner in pCloud (leer = aus der Bibliotheksdatei${lib && !lib.demo ? ': <code>' + esc(lib.basePath) + '</code>' : ''})</label>
     <input class="field" id="sBase" value="${esc(S.basePath)}" placeholder="/Musik">
 
@@ -839,6 +860,15 @@ function renderSettings() {
   $('sCid').onchange = (e) => { S.clientId = e.target.value.trim(); LS.set('clientId', S.clientId); };
   $('sLogin').onclick = () => { S.clientId = $('sCid').value.trim(); LS.set('clientId', S.clientId); startLogin(); };
   if ($('sLogout')) $('sLogout').onclick = () => { S.auth = null; LS.del('auth'); linkCache.clear(); renderSettings(); };
+  const setRelay = () => { let v = $('sRelay').value.trim().replace(/\/+$/, ''); if (v && !/^https?:\/\//.test(v)) v = 'https://' + v; S.relay = v; $('sRelay').value = v; LS.set('relay', v); };
+  $('sRelay').onchange = setRelay;
+  $('sRelayTest').onclick = async () => {
+    setRelay(); const m = $('sRelayMsg');
+    if (!S.relay) { m.textContent = 'Bitte Adresse eintragen'; return; }
+    m.textContent = 'Teste …';
+    try { const r = await fetch(S.relay + '/', { referrerPolicy: 'no-referrer' }); const t = await r.text(); m.innerHTML = r.ok && t.includes('Schmotify') ? '<span class="ok">läuft ✓</span>' : '<span class="bad">antwortet, aber nicht als Schmotify-Vermittler</span>'; }
+    catch { m.innerHTML = '<span class="bad">nicht erreichbar</span>'; }
+  };
   $('sBase').onchange = (e) => { let v = e.target.value.trim(); if (v && !v.startsWith('/')) v = '/' + v; S.basePath = v; LS.set('basePath', v); linkCache.clear(); renderSettings(); };
   $('sLibPath').onchange = (e) => { S.libPath = e.target.value.trim(); LS.set('libPath', S.libPath); };
   $('sLoadFile').onclick = () => $('sFile').click();
@@ -850,13 +880,13 @@ function renderSettings() {
 }
 async function downloadPackFromCloud(onProg) {
   const path = ($('sLibPath').value || '').trim(); S.libPath = path; LS.set('libPath', path);
-  onProg(0.02, 'Frage Download-Link bei pCloud an …');
-  const j = await api('getfilelink', { path });
-  onProg(0.05, 'Starte Download …');
+  if (!S.relay) throw new Error('Zum Laden aus pCloud braucht Schmotify den Vermittler (siehe oben). Alternativ die Datei herunterladen und „Datei wählen …“ nehmen.');
+  if (!S.auth) throw Object.assign(new Error('Nicht mit pCloud verbunden'), { code: 'auth' });
+  onProg(0.03, 'Starte Download über den Vermittler …');
   let r;
-  try { r = await fetch('https://' + j.hosts[0] + j.path, { referrerPolicy: 'no-referrer' }); }
-  catch { throw new Error('Direktes Laden wurde vom Browser blockiert. Lade die Datei in der pCloud-App herunter und nimm „Datei wählen …“.'); }
-  if (!r.ok) throw new Error('Download fehlgeschlagen (' + r.status + ')');
+  try { r = await fetch(relayURL(path), { referrerPolicy: 'no-referrer' }); }
+  catch { throw new Error('Vermittler nicht erreichbar - Adresse prüfen'); }
+  if (!r.ok) { const e = await r.json().catch(() => null); throw new Error((e && e.error) || ('Download fehlgeschlagen (' + r.status + ')')); }
   const total = +r.headers.get('content-length') || 0;
   const rd = r.body.getReader(); const chunks = []; let got = 0;
   for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; const mb = (got / 1048576).toFixed(0); onProg(total ? got / total * 0.5 : 0.25, total ? `Lade ${mb} / ${(total / 1048576).toFixed(0)} MB` : `Lade … ${mb} MB`); }
