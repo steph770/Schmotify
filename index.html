@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b0b0c">
+<meta name="referrer" content="no-referrer">
 <title>Schmotify</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -613,7 +614,7 @@ async function api(method, params) {
   const body = new URLSearchParams(Object.assign({ access_token: S.auth.token }, params));
   const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 20000);
   let j;
-  try { const r = await fetch(`https://${apiHost()}/${method}`, { method: 'POST', body, signal: ctl.signal }); j = await r.json(); }
+  try { const r = await fetch(`https://${apiHost()}/${method}`, { method: 'POST', body, signal: ctl.signal, referrerPolicy: 'no-referrer' }); j = await r.json(); }
   catch (e) { throw new Error(e.name === 'AbortError' ? `pCloud antwortet nicht (${apiHost()})` : `Keine Verbindung zu pCloud (${apiHost()}): ${e.message}`); }
   finally { clearTimeout(to); }
   if (j.result !== 0) {
@@ -649,7 +650,14 @@ async function trackURL(t) {
   if (st.lib && st.lib.demo) return demoAudio(t);
   const path = joinPath(basePath(), t.p);
   const c = linkCache.get(path); if (c && c.exp > Date.now()) return c.url;
-  const j = await api('getfilelink', { path });
+  let j;
+  // getfilelink ist bei pCloud für Web-Apps gesperrt, wenn ein fremder Referer mitkommt.
+  // Ohne Referer klappt es meist; sonst Ausweichen auf den Audio-Stream-Link.
+  if (!S.useAudioLink) {
+    try { j = await api('getfilelink', { path }); }
+    catch (e) { if (!/referer|referrer/i.test(e.message)) throw e; S.useAudioLink = true; }
+  }
+  if (!j) j = await api('getaudiolink', { path, abitrate: 320 });
   const url = 'https://' + j.hosts[0] + j.path;
   linkCache.set(path, { url, exp: Date.now() + 60 * 60 * 1000 });
   return url;
@@ -846,7 +854,7 @@ async function downloadPackFromCloud(onProg) {
   const j = await api('getfilelink', { path });
   onProg(0.05, 'Starte Download …');
   let r;
-  try { r = await fetch('https://' + j.hosts[0] + j.path); }
+  try { r = await fetch('https://' + j.hosts[0] + j.path, { referrerPolicy: 'no-referrer' }); }
   catch { throw new Error('Direktes Laden wurde vom Browser blockiert. Lade die Datei in der pCloud-App herunter und nimm „Datei wählen …“.'); }
   if (!r.ok) throw new Error('Download fehlgeschlagen (' + r.status + ')');
   const total = +r.headers.get('content-length') || 0;
