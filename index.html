@@ -611,8 +611,11 @@ function apiHost() { return (S.auth && S.auth.host) || 'eapi.pcloud.com'; }
 async function api(method, params) {
   if (!S.auth) throw Object.assign(new Error('Nicht mit pCloud verbunden'), { code: 'auth' });
   const body = new URLSearchParams(Object.assign({ access_token: S.auth.token }, params));
-  const r = await fetch(`https://${apiHost()}/${method}`, { method: 'POST', body });
-  const j = await r.json();
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 20000);
+  let j;
+  try { const r = await fetch(`https://${apiHost()}/${method}`, { method: 'POST', body, signal: ctl.signal }); j = await r.json(); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? `pCloud antwortet nicht (${apiHost()})` : `Keine Verbindung zu pCloud (${apiHost()}): ${e.message}`); }
+  finally { clearTimeout(to); }
   if (j.result !== 0) {
     const e = new Error(j.error || ('pCloud-Fehler ' + j.result)); e.code = j.result;
     if ([1000, 2000, 2094, 2095].includes(j.result)) e.auth = true;
@@ -839,14 +842,16 @@ function renderSettings() {
 }
 async function downloadPackFromCloud(onProg) {
   const path = ($('sLibPath').value || '').trim(); S.libPath = path; LS.set('libPath', path);
+  onProg(0.02, 'Frage Download-Link bei pCloud an …');
   const j = await api('getfilelink', { path });
+  onProg(0.05, 'Starte Download …');
   let r;
   try { r = await fetch('https://' + j.hosts[0] + j.path); }
   catch { throw new Error('Direktes Laden wurde vom Browser blockiert. Lade die Datei in der pCloud-App herunter und nimm „Datei wählen …“.'); }
   if (!r.ok) throw new Error('Download fehlgeschlagen (' + r.status + ')');
   const total = +r.headers.get('content-length') || 0;
   const rd = r.body.getReader(); const chunks = []; let got = 0;
-  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; if (total) onProg(got / total * 0.5, `Lade ${(got / 1048576).toFixed(0)} / ${(total / 1048576).toFixed(0)} MB`); }
+  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; const mb = (got / 1048576).toFixed(0); onProg(total ? got / total * 0.5 : 0.25, total ? `Lade ${mb} / ${(total / 1048576).toFixed(0)} MB` : `Lade … ${mb} MB`); }
   return new Blob(chunks);
 }
 async function runImport(getBlob) {
