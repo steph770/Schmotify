@@ -21,27 +21,30 @@ export default {
     if (!HOSTS.includes(host)) return fail(400, 'Unbekannter pCloud-Server');
     if (!path || !token) return fail(400, 'path oder Token fehlt');
 
-    // 1. Download-Link holen (gilt nur für die IP dieses Workers, deshalb gleich hier verwenden)
-    const body = new URLSearchParams({ access_token: token, path });
-    let link;
-    try {
-      const r = await fetch(`https://${host}/getfilelink`, { method: 'POST', body });
-      link = await r.json();
-    } catch (e) { return fail(502, 'pCloud nicht erreichbar: ' + e.message); }
-    if (link.result !== 0) return fail(link.result === 2009 ? 404 : 502, `pCloud ${link.result}: ${link.error}`);
-
-    // 2. Datei abholen und weiterreichen (mit Range, damit Spulen funktioniert)
+    // pCloud bindet jeden Link an die IP, die ihn angefordert hat. Cloudflare wechselt die
+    // ausgehende IP aber manchmal, deshalb: mehrere Versuche und alle angebotenen Server.
     const fwd = {};
     const range = request.headers.get('Range');
     if (range) fwd.Range = range;
-    let res;
-    try { res = await fetch(`https://${link.hosts[0]}${link.path}`, { headers: fwd }); }
-    catch (e) { return fail(502, 'Download von pCloud fehlgeschlagen: ' + e.message); }
-    const ct = res.headers.get('Content-Type') || '';
-    if (!res.ok || ct.startsWith('text/html')) {
-      const txt = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-      return fail(502, `pCloud-Download ${res.status}: ${txt}`);
+    let res, ct = '', last = '';
+    outer: for (let attempt = 0; attempt < 4; attempt++) {
+      let link;
+      try {
+        const r = await fetch(`https://${host}/getfilelink`, { method: 'POST', body: new URLSearchParams({ access_token: token, path }) });
+        link = await r.json();
+      } catch (e) { last = 'pCloud nicht erreichbar: ' + e.message; continue; }
+      if (link.result !== 0) return fail(link.result === 2009 ? 404 : 502, `pCloud ${link.result}: ${link.error}`);
+      for (const cHost of link.hosts) {
+        try { res = await fetch(`https://${cHost}${link.path}`, { headers: fwd }); }
+        catch (e) { last = 'Download fehlgeschlagen: ' + e.message; continue; }
+        ct = res.headers.get('Content-Type') || '';
+        if (res.ok && !ct.startsWith('text/html')) break outer;
+        const txt = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        last = `pCloud-Download ${res.status}: ${txt}`;
+        res = null;
+      }
     }
+    if (!res) return fail(502, last + ' (nach 4 Versuchen)');
     const h = new Headers(CORS);
     for (const k of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Last-Modified', 'ETag']) { const v = res.headers.get(k); if (v) h.set(k, v); }
     h.set('Content-Type', /\.mp3$/i.test(path) ? 'audio/mpeg' : (ct || 'application/octet-stream'));
