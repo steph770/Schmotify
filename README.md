@@ -1,10 +1,23 @@
 # Schmotify
 
-Albumcover-Wand für die eigene MP3-Sammlung in pCloud. Die App zeigt nur Alben als Cover-Raster, mit frei wählbarer Spaltenzahl (auch per Zwei-Finger-Zoom) und Filtern nach Genre, Jahr und Artist. Die Musik wird direkt aus pCloud gestreamt.
+Albumcover-Wand für die eigene Musiksammlung. Die App zeigt nur Alben als Cover-Raster, mit frei wählbarer Spaltenzahl (auch per Zwei-Finger-Zoom) und Filtern nach Genre, Jahr und Artist.
+
+Musikquelle ist ein eigener Heimserver mit [Navidrome](https://www.navidrome.org) (Subsonic-Schnittstelle). Die alte pCloud-Variante gibt es weiterhin als zweite Quelle.
+
+## Heimserver (Navidrome)
+
+Ein kleiner nginx-Container liefert die App aus (von GitHub Pages durchgereicht) und leitet `/rest/` an Navidrome weiter. App und Musik laufen dadurch unter derselben Adresse:
+
+- zuhause: `http://<NAS>:4534`
+- unterwegs: `https://musik.<domain>` (Reverse-Proxy auf Port 4534)
+
+In Schmotify unter Einstellungen → Heimserver mit dem Navidrome-Benutzer anmelden, die Adresse bleibt leer. Die Bibliothek wird geladen, die Cover landen im Hintergrund am Handy. Beim Öffnen prüft die App, ob Navidrome neu eingelesen hat, und gleicht dann automatisch ab.
+
+Das Passwort wird nicht gespeichert, nur der Anmelde-Token der Subsonic-Schnittstelle (md5 aus Passwort und Salz).
+
+## pCloud-Variante: Einrichtung (einmalig)
 
 Damit die Cover sofort da sind, liest ein PC-Programm (`indexer.html`) einmal alle Tags und Cover aus und packt sie in eine Bibliotheksdatei. Die App speichert die verkleinerten Cover am Handy und lädt nur noch die Musik aus pCloud.
-
-## Einrichtung (einmalig)
 
 ### 1. Auf GitHub Pages stellen
 1. Neues Repository anlegen, z. B. `schmotify`.
@@ -62,3 +75,4 @@ Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in der App
 - `indexer.html` - Bibliothek einlesen (am PC)
 - `worker.js` - Vermittler für Cloudflare Workers
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` - Installation als App und Offline-Start
+- `manifest-mobil.webmanifest`, `icon-mobil-*.png` - Symbol mit Globus für den Zugang von unterwegs (https)

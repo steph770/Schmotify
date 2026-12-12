@@ -8,6 +8,10 @@
 <title>Schmotify</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
+<script>
+// Zwei Zugänge, zwei Symbole: zuhause (http im Heimnetz) und unterwegs (https)
+if (location.protocol === 'https:') { document.querySelector('link[rel=manifest]').href = 'manifest-mobil.webmanifest'; document.querySelector('link[rel=icon]').href = 'icon-mobil-192.png'; }
+</script>
 <style>
 :root {
   --bg:#0b0b0c; --panel:#17181b; --panel2:#202226; --line:#2d3036; --fg:#ececee; --mut:#9b9ea6; --acc:#f2a541; --accfg:#141414;
@@ -207,11 +211,11 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <div id="empty">
   <div class="welcome">
     <h1>Schmo<span>tify</span></h1>
-    <p>Deine Alben als Coverwand, Musik direkt aus pCloud.</p>
+    <p>Deine Alben als Coverwand, Musik vom eigenen Heimserver.</p>
     <ol>
-      <li>Am PC die Bibliothek einlesen (<b>indexer.html</b>) und die Datei in pCloud speichern.</li>
-      <li>Hier unter Einstellungen mit pCloud verbinden.</li>
-      <li>Bibliotheksdatei laden - fertig.</li>
+      <li>Einstellungen öffnen.</li>
+      <li>Mit deinem Benutzer am Heimserver anmelden.</li>
+      <li>Die Bibliothek lädt von selbst - fertig.</li>
     </ol>
     <div class="btnrow">
       <button class="btn" id="welcomeSettings">Einstellungen</button>
@@ -261,7 +265,7 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <script>
 'use strict';
 /* =========================================================
-   Schmotify - Albumcover-Player für eine MP3-Bibliothek in pCloud
+   Schmotify - Albumcover-Player für die eigene Musik (Heimserver mit Navidrome, alternativ pCloud)
    ========================================================= */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -279,7 +283,8 @@ const S = {
   cols: LS.get('cols', 3), gap: LS.get('gap', 2), labels: LS.get('labels', false), round: LS.get('round', false),
   sort: LS.get('sort', 'artist'),
   f: Object.assign({ genre: '', decade: 0, year: 0, artist: '', q: '' }, LS.get('filters2', {})),
-  clientId: LS.get('clientId', ''), relay: LS.get('relay', ''), auth: LS.get('auth', null), basePath: LS.get('basePath', ''), libPath: LS.get('libPath', '')
+  clientId: LS.get('clientId', ''), relay: LS.get('relay', ''), auth: LS.get('auth', null), basePath: LS.get('basePath', ''), libPath: LS.get('libPath', ''),
+  src: LS.get('src', 'server'), srv: LS.get('srv', null), br: LS.get('br', 0)
 };
 const saveFilters = () => LS.set('filters2', S.f);
 
@@ -329,7 +334,7 @@ const st = {
 function coverURL(a) {
   if (!a) return '';
   let u = st.urls.get(a.id); if (u) return u;
-  const c = st.covers.get(a.id); if (!c) return '';
+  const c = st.covers.get(a.id); if (!c) return srvCover(a);
   u = typeof c === 'string' ? c : URL.createObjectURL(c);
   st.urls.set(a.id, u); return u;
 }
@@ -551,7 +556,7 @@ function renderAlbum() {
   }).join('');
   const meta = [a.y ? `<a data-year="${a.y}">${a.y}</a>` : '', ...a.g.slice(0, 3).map(g => `<a data-genre="${esc(g)}">${esc(g)}</a>`), `${a.tr.length} Titel`, a._dur ? fmtTime(a._dur) : ''].filter(Boolean).join(' · ');
   $('albumBody').innerHTML =
-    (u ? `<img class="al-cover" src="${u}" alt="">` : `<div class="al-ph" style="${phStyle(a)}">${esc(a.al)}</div>`) +
+    (u ? `<img class="al-cover" src="${esc(srvCover(a, 800) || u)}" data-fb="${esc(u)}" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb)this.src=this.dataset.fb" alt="">` : `<div class="al-ph" style="${phStyle(a)}">${esc(a.al)}</div>`) +
     `<p class="al-title">${esc(a.al)}</p><div class="al-artist" data-artist="${esc(a.aa)}">${esc(a.aa)}</div><div class="al-meta">${meta}</div>
      <div class="btnrow"><button class="btn" id="alPlay">${ICON_PLAY} Abspielen</button><button class="btn sec" id="alShuffle">Zufall</button></div>
      <div class="tracks">${rows}</div>`;
@@ -708,6 +713,7 @@ function relayURL(path) {
 }
 async function trackURL(t) {
   if (st.lib && st.lib.demo) return demoAudio(t);
+  if (st.lib && st.lib.src === 'server') return srvStreamURL(t);
   const path = joinPath(basePath(), t.p);
   if (S.relay) {
     if (!S.auth) throw Object.assign(new Error('Nicht mit pCloud verbunden'), { code: 'auth' });
@@ -728,6 +734,183 @@ async function trackURL(t) {
   const url = 'https://' + j.hosts[0] + j.path;
   linkCache.set(path, { url, exp: Date.now() + 60 * 60 * 1000 });
   return url;
+}
+
+/* ---------- Heimserver (Navidrome, Subsonic-Schnittstelle) ---------- */
+// Kleines MD5 für die Subsonic-Anmeldung (Token = md5(Passwort + Salz)), arbeitet auf UTF-8-Bytes
+function md5(str) {
+  const b = new TextEncoder().encode(str), n = ((b.length + 8) >>> 6) + 1, w = new Uint32Array(n * 16);
+  for (let i = 0; i < b.length; i++) w[i >> 2] |= b[i] << ((i % 4) * 8);
+  w[b.length >> 2] |= 0x80 << ((b.length % 4) * 8); w[n * 16 - 2] = b.length * 8;
+  const K = [], R = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  for (let o = 0; o < w.length; o += 16) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g; const r = i >> 4;
+      if (r === 0) { F = (B & C) | (~B & D); g = i; } else if (r === 1) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (r === 2) { F = B ^ C ^ D; g = (3 * i + 5) % 16; } else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      const s = R[r * 4 + (i % 4)], x = (A + F + K[i] + w[o + g]) >>> 0;
+      A = D; D = C; C = B; B = (B + ((x << s) | (x >>> (32 - s)))) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  }
+  return [a0, b0, c0, d0].map(v => [0, 8, 16, 24].map(k => ((v >>> k) & 255).toString(16).padStart(2, '0')).join('')).join('');
+}
+const onGitHub = () => /\.github\.io$/i.test(location.hostname);
+// Leere Adresse = Schmotify wird vom Heimserver selbst ausgeliefert (gleiche Adresse für App und Musik)
+function srvBase(srv) { srv = srv || S.srv || {}; const u = (srv.url || '').trim().replace(/\/+$/, ''); return u || (onGitHub() ? '' : location.origin); }
+function srvURL(method, params, srv) {
+  srv = srv || S.srv;
+  const p = new URLSearchParams({ u: srv.u, t: srv.t, s: srv.s, v: '1.16.1', c: 'Schmotify', f: 'json' });
+  for (const k in params || {}) p.set(k, params[k]);
+  return `${srvBase(srv)}/rest/${method}?${p}`;
+}
+async function sub(method, params, srv) {
+  srv = srv || S.srv;
+  if (!srv || !srv.t) throw Object.assign(new Error('Nicht am Heimserver angemeldet'), { code: 'auth' });
+  if (!srvBase(srv)) throw new Error('Bitte die Server-Adresse eintragen');
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 30000);
+  let j;
+  try { const r = await fetch(srvURL(method, params, srv), { signal: ctl.signal }); j = await r.json(); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? 'Heimserver antwortet nicht' : 'Heimserver nicht erreichbar (' + srvBase(srv) + ')'); }
+  finally { clearTimeout(to); }
+  const r = j && j['subsonic-response'];
+  if (!r) throw new Error('Unerwartete Antwort vom Heimserver');
+  if (r.status !== 'ok') {
+    const c = r.error && r.error.code;
+    const e = new Error(c === 40 ? 'Benutzername oder Passwort falsch' : ((r.error && r.error.message) || 'Fehler vom Heimserver'));
+    if (c === 40 || c === 41 || c === 10) e.code = 'auth';
+    throw e;
+  }
+  return r;
+}
+async function srvLogin(url, user, pw) {
+  const s = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => x.toString(16).padStart(2, '0')).join('');
+  const srv = { url: (url || '').trim().replace(/\/+$/, ''), u: user.trim(), s, t: md5(pw + s) };
+  const r = await sub('ping', {}, srv);
+  srv.info = (r.type ? r.type[0].toUpperCase() + r.type.slice(1) : 'Subsonic') + (r.serverVersion ? ' ' + r.serverVersion.split(' ')[0] : '');
+  S.srv = srv; LS.set('srv', srv);
+  return srv;
+}
+function srvStreamURL(t) {
+  if (!S.srv || !S.srv.t) throw Object.assign(new Error('Nicht am Heimserver angemeldet'), { code: 'auth' });
+  const p = { id: t.p }; if (S.br) p.maxBitRate = S.br;
+  return srvURL('stream', p);
+}
+const srvCover = (a, size) => (a && a.cv && S.srv && S.srv.t && srvBase()) ? srvURL('getCoverArt', { id: a.cv, size: size || 300 }) : '';
+
+// Gesamte Bibliothek holen: Alben über getAlbumList2, Titel über search3 mit leerer Suche
+async function syncServer(onProg) {
+  const N = 500, raw = [];
+  for (let off = 0; ; off += N) {
+    const r = await sub('getAlbumList2', { type: 'alphabeticalByArtist', size: N, offset: off });
+    const l = (r.albumList2 && r.albumList2.album) || [];
+    raw.push(...l); onProg(0.05, `Lade Alben … ${raw.length}`);
+    if (l.length < N) break;
+  }
+  const total = raw.reduce((s, a) => s + (a.songCount || 0), 0) || 1;
+  const byAlbum = new Map(); let got = 0;
+  for (let off = 0; ; off += N) {
+    const r = await sub('search3', { query: '""', songCount: N, songOffset: off, albumCount: 0, artistCount: 0 });
+    const l = (r.searchResult3 && r.searchResult3.song) || [];
+    for (const s of l) { if (!byAlbum.has(s.albumId)) byAlbum.set(s.albumId, []); byAlbum.get(s.albumId).push(s); }
+    got += l.length; onProg(0.05 + 0.85 * Math.min(1, got / total), `Lade Titel … ${got} / ${total}`);
+    if (l.length < N) break;
+  }
+  if (!got && raw.length) {
+    // Server liefert bei leerer Suche nichts: Alben einzeln abfragen (langsamer)
+    let i = 0, done = 0;
+    const work = async () => { while (i < raw.length) { const a = raw[i++]; try { const r = await sub('getAlbum', { id: a.id }); byAlbum.set(a.id, r.album.song || []); } catch {} onProg(0.05 + 0.85 * (++done / raw.length), `Lade Alben einzeln … ${done} / ${raw.length}`); } };
+    await Promise.all([work(), work(), work(), work()]);
+  }
+  const albums = [];
+  for (const a of raw) {
+    const songs = (byAlbum.get(a.id) || []).sort((x, y) => ((x.discNumber || 1) - (y.discNumber || 1)) || ((x.track || 0) - (y.track || 0)));
+    if (!songs.length) continue;
+    const aa = a.artist || songs[0].artist || 'Unbekannt';
+    const others = [...new Set(songs.map(s => s.artist).filter(x => x && x !== aa))];
+    const g = (a.genres && a.genres.length ? a.genres.map(x => x.name) : [a.genre || songs[0].genre]).filter(Boolean);
+    albums.push({
+      id: a.id, al: a.name || a.album || 'Ohne Titel', aa, ar: others.length <= 4 ? [aa, ...others] : [aa], g: [...new Set(g)],
+      y: a.year || songs[0].year || 0, m: Date.parse(a.created) || 0, cv: a.coverArt || '',
+      tr: songs.map(s => ({ t: s.title, a: s.artist && s.artist !== aa ? s.artist : '', n: s.track || 0, d: s.discNumber || 1, s: s.duration || 0, p: s.id }))
+    });
+  }
+  onProg(0.95, 'Speichere …');
+  const old = await DB.getMeta();
+  if (!old || old.src !== 'server') await DB.clearAll();
+  else {
+    // Cover von Alben behalten, die es noch gibt
+    const keep = new Set(albums.map(a => a.id));
+    const keys = await DB.tx('covers', 'readonly', s => DB.req(s.getAllKeys()));
+    const gone = keys.filter(k => !keep.has(k));
+    if (gone.length) await DB.tx('covers', 'readwrite', s => { gone.forEach(k => s.delete(k)); });
+  }
+  const lib = { albums, src: 'server', created: Date.now() };
+  await DB.tx('meta', 'readwrite', s => { s.put(lib, 'library'); });
+  return lib;
+}
+async function runServerSync(quiet) {
+  if (CV.sync) return; CV.sync = true;
+  const bar = $('sProg'), msg = $('sMsg');
+  const prog = (p, text) => { const b = $('sProg'), m = $('sMsg'); if (!b) return; b.classList.add('on'); b.firstChild.style.width = (p * 100) + '%'; if (text && m) m.textContent = text; };
+  try {
+    prog(0, 'Verbinde …');
+    const keepF = quiet;
+    const lib = await syncServer(prog);
+    st.urls.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); }); st.urls.clear();
+    st.covers = await DB.getCovers(); prepareLibrary(lib);
+    if (!keepF) { S.f = emptyF(); saveFilters(); closeRoll(); }
+    applyFilters(keepF);
+    prog(1, `Fertig: ${lib.albums.length} Alben ✓`);
+    if (!quiet) toast(`${lib.albums.length} Alben geladen`); else toast('Bibliothek aktualisiert');
+    setTimeout(() => { if (stack.includes('settingsSheet')) renderSettings(); }, 1500);
+    fetchCovers();
+  } catch (e) {
+    if (bar) bar.classList.remove('on');
+    if (!quiet && msg) msg.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`;
+    else if (!quiet) toast(e.message || String(e));
+  } finally { CV.sync = false; }
+}
+// Cover im Hintergrund aufs Handy holen, damit das Raster sofort und auch ohne Netz da ist
+const CV = { running: false, sync: false, done: 0, todo: 0 };
+async function fetchCovers() {
+  if (CV.running || !st.lib || st.lib.src !== 'server' || !S.srv || !S.srv.t) return;
+  const todo = st.lib.albums.filter(a => a.cv && !(st.covers.get(a.id) instanceof Blob));
+  if (!todo.length) return;
+  CV.running = true; CV.done = 0; CV.todo = todo.length;
+  const lib = st.lib; let i = 0, fails = 0;
+  const work = async () => {
+    while (i < todo.length && st.lib === lib && fails < 25) {
+      const a = todo[i++];
+      try {
+        const r = await fetch(srvURL('getCoverArt', { id: a.cv, size: 300 }));
+        const ct = r.headers.get('Content-Type') || '';
+        if (r.ok && ct.startsWith('image/')) {
+          const b = await r.blob();
+          await DB.tx('covers', 'readwrite', s => { s.put(b, a.id); });
+          st.covers.set(a.id, b); fails = 0;
+        } else fails++;
+      } catch { fails++; }
+      CV.done++;
+      const m = $('sCov'); if (m) m.textContent = `Cover am Handy: ${CV.done} / ${CV.todo}`;
+    }
+  };
+  try { await Promise.all([work(), work(), work(), work()]); } finally { CV.running = false; }
+  const m = $('sCov'); if (m) m.textContent = fails >= 25 ? 'Cover-Download unterbrochen (Server nicht erreichbar)' : 'Alle Cover am Handy ✓';
+}
+// Beim Start nachsehen, ob der Server seit dem letzten Abgleich neu eingelesen hat
+async function checkServerUpdate() {
+  if (!S.srv || !S.srv.t || !srvBase()) return;
+  if (st.lib && !st.lib.demo && st.lib.src && st.lib.src !== 'server') return;
+  try {
+    const r = await sub('getScanStatus', {});
+    const last = Date.parse((r.scanStatus && r.scanStatus.lastScan) || '') || 0;
+    if (!st.lib || st.lib.demo || (last && last > st.lib.created)) runServerSync(!!(st.lib && !st.lib.demo));
+    else fetchCovers();
+  } catch (e) { if (e.code === 'auth') toast('Heimserver: bitte in den Einstellungen neu anmelden'); }
 }
 
 /* ---------- Player ---------- */
@@ -752,7 +935,7 @@ async function playIndex(i) {
     prefetchNext();
   } catch (e) {
     if (token !== P.loading) return;
-    if (e.auth || e.code === 'auth') { toast('Bitte in den Einstellungen (neu) mit pCloud verbinden'); return; }
+    if (e.auth || e.code === 'auth') { toast(st.lib && st.lib.src === 'server' ? 'Bitte in den Einstellungen am Heimserver anmelden' : 'Bitte in den Einstellungen (neu) mit pCloud verbinden'); return; }
     if (e.code === 2009 || e.code === 2005) { toast('Datei nicht gefunden: ' + P.cur.track.p.split('/').pop() + ' - Basis-Pfad prüfen'); }
     else toast('Wiedergabe-Fehler: ' + (e.message || e));
     if (e.code === 2009 && i + 1 < P.queue.length) setTimeout(() => token === P.loading && playIndex(i + 1), 1200);
@@ -767,6 +950,15 @@ audio.addEventListener('play', updatePlayIcons);
 audio.addEventListener('pause', updatePlayIcons);
 audio.addEventListener('error', async () => {
   if (!P.cur || !audio.src) return;
+  if (st.lib && st.lib.src === 'server') {
+    // Fehlermeldung des Heimservers auslesen (kommt als JSON statt Musik)
+    let msg = 'Titel lässt sich nicht abspielen';
+    try { const r = await fetch(audio.src, { headers: { Range: 'bytes=0-1' } }); const ct = r.headers.get('Content-Type') || ''; if (ct.includes('json')) { const j = await r.json(); const er = j['subsonic-response'] && j['subsonic-response'].error; if (er) msg = er.code === 40 ? 'Heimserver: Anmeldung abgelaufen, bitte neu anmelden' : 'Heimserver: ' + er.message; } else if (!r.ok) msg = 'Heimserver-Fehler ' + r.status; }
+    catch { msg = 'Heimserver nicht erreichbar'; }
+    if (P.retried === P.i) { toast(msg + ' - springe weiter'); P.retried = -1; setTimeout(next, 1200); return; }
+    P.retried = P.i; toast(msg);
+    return;
+  }
   if (S.relay && audio.src.startsWith(S.relay)) {
     // Fehlermeldung des Vermittlers auslesen und anzeigen
     let msg = 'Titel lässt sich nicht abspielen';
@@ -877,19 +1069,34 @@ async function afterImport(lib) {
 /* ---------- Einstellungen ---------- */
 function renderSettings() {
   const lib = st.lib;
-  const libInfo = lib ? (lib.demo ? 'Demo-Bibliothek aktiv' : `${lib.albums.length} Alben · ${lib.albums.reduce((s, a) => s + a.tr.length, 0)} Titel · eingelesen am ${new Date(lib.created).toLocaleDateString('de-AT')}`) : 'Noch keine Bibliothek geladen';
+  const libInfo = lib ? (lib.demo ? 'Demo-Bibliothek aktiv' : `${lib.albums.length} Alben · ${lib.albums.reduce((s, a) => s + a.tr.length, 0)} Titel · ${lib.src === 'server' ? 'vom Heimserver, abgeglichen' : 'aus pCloud, eingelesen'} am ${new Date(lib.created).toLocaleDateString('de-AT')}`) : 'Noch keine Bibliothek geladen';
   const defLib = joinPath(S.basePath || (lib && !lib.demo && lib.basePath) || '/Musik', 'schmotify-bibliothek.pwb');
-  $('settingsBody').innerHTML = `
-    <div class="sec-t">Ansicht</div>
-    <div class="set-row"><div>Sortierung</div><select class="field" id="sSort" style="width:56%">${[['artist', 'Artist A-Z'], ['year', 'Jahr aufsteigend'], ['yearDesc', 'Jahr absteigend'], ['album', 'Album A-Z'], ['added', 'Zuletzt hinzugefügt'], ['random', 'Zufall']].map(([v, l]) => `<option value="${v}"${S.sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>${S.sort === 'random' ? '<button class="btn sec small" id="sShuffle">Mischen</button>' : ''}</div>
-    <div class="set-row"><div>Spalten<small>Auch mit zwei Fingern zoomen</small></div><input type="range" id="sCols" min="1" max="12" value="${S.cols}" style="width:45%"><b id="sColsV" style="width:22px;text-align:right">${S.cols}</b></div>
-    <div class="set-row"><div>Abstand zwischen Covern</div><input type="range" id="sGap" min="0" max="12" value="${S.gap}" style="width:45%"><b id="sGapV" style="width:22px;text-align:right">${S.gap}</b></div>
-    <div class="set-row"><div>Titel auf den Covern<small>Album und Artist am unteren Rand</small></div><button class="toggle${S.labels ? ' on' : ''}" id="sLabels"></button></div>
-    <div class="set-row"><div>Abgerundete Ecken</div><button class="toggle${S.round ? ' on' : ''}" id="sRound"></button></div>
-    <div class="set-row"><div>Vollbild<small>Blendet die Statusleiste aus</small></div><button class="btn sec small" id="sFull">${document.fullscreenElement ? 'Beenden' : 'Einschalten'}</button></div>
+  const srv = S.srv || {};
+  const isSrv = S.src !== 'pcloud';
+  const srvHtml = `
+    <div class="sec-t">Heimserver</div>
+    <p class="note">Status: ${srv.t ? `<span class="ok">angemeldet</span> als <b>${esc(srv.u)}</b>${srv.info ? ' · ' + esc(srv.info) : ''}` : '<span class="bad">nicht angemeldet</span>'}</p>
+    <form id="sSrvForm" autocomplete="on" onsubmit="return false">
+      <label class="note" for="sUrl">Server-Adresse${onGitHub() ? '' : ' (leer lassen = diese Seite)'}</label>
+      <input class="field" id="sUrl" name="url" value="${esc(srv.url || '')}" placeholder="${onGitHub() ? 'https://musik.schmorn.duckdns.org' : esc(location.origin)}" autocomplete="url" inputmode="url">
+      <label class="note" for="sUser" style="display:block;margin-top:10px">Benutzer</label>
+      <input class="field" id="sUser" name="username" value="${esc(srv.u || '')}" autocomplete="username" autocapitalize="none">
+      <label class="note" for="sPw" style="display:block;margin-top:10px">Passwort</label>
+      <input class="field" id="sPw" name="password" type="password" autocomplete="current-password" placeholder="${srv.t ? 'nur zum neu Anmelden nötig' : ''}">
+      <div class="btnrow" style="margin-top:10px"><button class="btn small" id="sSrvLogin" type="submit">${srv.t ? 'Neu anmelden' : 'Anmelden'}</button>${srv.t ? '<button class="btn sec small" id="sSrvLogout" type="button">Abmelden</button>' : ''}<span class="note" id="sSrvMsg"></span></div>
+    </form>
+    <div class="set-row" style="margin-top:8px"><div>Streaming-Qualität<small>Weniger Daten unterwegs. Umgewandelte Titel lassen sich schlechter spulen.</small></div><select class="field" id="sBr" style="width:42%">${[[0, 'Original'], [320, '320 kbit/s'], [192, '192 kbit/s'], [128, '128 kbit/s']].map(([v, l]) => `<option value="${v}"${+S.br === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
 
+    <div class="sec-t">Bibliothek</div>
+    <p class="note">${libInfo}</p>
+    <div class="btnrow"><button class="btn small" id="sSync"${srv.t ? '' : ' disabled'}>Jetzt mit dem Server abgleichen</button></div>
+    <div class="progress" id="sProg"><i></i></div>
+    <p class="note" id="sMsg"></p>
+    <p class="note" id="sCov">${lib && lib.src === 'server' ? (CV.running ? `Cover am Handy: ${CV.done} / ${CV.todo}` : `Cover am Handy: ${lib.albums.filter(a => st.covers.get(a.id) instanceof Blob).length} / ${lib.albums.filter(a => a.cv).length}`) : ''}</p>
+    <p class="note">Neue Alben erkennt der Server von selbst (spätestens nach ein paar Stunden). Schmotify gleicht beim Öffnen automatisch ab.</p>`;
+  const pcHtml = `
     <div class="sec-t">pCloud</div>
-    <p class="note">Status: ${S.auth ? '<span class="ok">verbunden</span> <span id="sUser"></span>' : '<span class="bad">nicht verbunden</span>'}</p>
+    <p class="note">Status: ${S.auth ? '<span class="ok">verbunden</span> <span id="sUser2"></span>' : '<span class="bad">nicht verbunden</span>'}</p>
     <label class="note" for="sCid">Client-ID deiner pCloud-App</label>
     <input class="field" id="sCid" value="${esc(S.clientId)}" placeholder="z. B. AbCdEf123" autocomplete="off">
     <p class="note">Als Redirect-URI bei pCloud eintragen:<br><code>${esc(redirectUri())}</code></p>
@@ -897,7 +1104,7 @@ function renderSettings() {
     <label class="note" for="sRelay" style="display:block;margin-top:14px">Vermittler (Cloudflare Worker), nötig zum Abspielen</label>
     <input class="field" id="sRelay" value="${esc(S.relay)}" placeholder="https://schmotify.DEINNAME.workers.dev" autocomplete="off" inputmode="url">
     <div class="btnrow" style="margin-top:8px"><button class="btn sec small" id="sRelayTest">Vermittler testen</button><span class="note" id="sRelayMsg"></span></div>
-    <label class="note" for="sBase" style="display:block;margin-top:14px">Musikordner in pCloud (leer = aus der Bibliotheksdatei${lib && !lib.demo ? ': <code>' + esc(lib.basePath) + '</code>' : ''})</label>
+    <label class="note" for="sBase" style="display:block;margin-top:14px">Musikordner in pCloud (leer = aus der Bibliotheksdatei${lib && !lib.demo && lib.basePath ? ': <code>' + esc(lib.basePath) + '</code>' : ''})</label>
     <input class="field" id="sBase" value="${esc(S.basePath)}" placeholder="/Musik">
 
     <div class="sec-t">Bibliothek</div>
@@ -908,8 +1115,20 @@ function renderSettings() {
     <input type="file" id="sFile" hidden>
     <div class="progress" id="sProg"><i></i></div>
     <p class="note" id="sMsg"></p>
-    <div class="btnrow"><button class="btn sec small" id="sDemo">Demo laden</button>${lib ? '<button class="btn sec small" id="sClear">Bibliothek entfernen</button>' : ''}</div>
     <p class="note" style="margin-top:16px">Bibliothek einlesen (am PC): <a href="indexer.html" style="color:var(--acc)">indexer.html</a></p>`;
+  $('settingsBody').innerHTML = `
+    <div class="sec-t">Ansicht</div>
+    <div class="set-row"><div>Sortierung</div><select class="field" id="sSort" style="width:56%">${[['artist', 'Artist A-Z'], ['year', 'Jahr aufsteigend'], ['yearDesc', 'Jahr absteigend'], ['album', 'Album A-Z'], ['added', 'Zuletzt hinzugefügt'], ['random', 'Zufall']].map(([v, l]) => `<option value="${v}"${S.sort === v ? ' selected' : ''}>${l}</option>`).join('')}</select>${S.sort === 'random' ? '<button class="btn sec small" id="sShuffle">Mischen</button>' : ''}</div>
+    <div class="set-row"><div>Spalten<small>Auch mit zwei Fingern zoomen</small></div><input type="range" id="sCols" min="1" max="12" value="${S.cols}" style="width:45%"><b id="sColsV" style="width:22px;text-align:right">${S.cols}</b></div>
+    <div class="set-row"><div>Abstand zwischen Covern</div><input type="range" id="sGap" min="0" max="12" value="${S.gap}" style="width:45%"><b id="sGapV" style="width:22px;text-align:right">${S.gap}</b></div>
+    <div class="set-row"><div>Titel auf den Covern<small>Album und Artist am unteren Rand</small></div><button class="toggle${S.labels ? ' on' : ''}" id="sLabels"></button></div>
+    <div class="set-row"><div>Abgerundete Ecken</div><button class="toggle${S.round ? ' on' : ''}" id="sRound"></button></div>
+    <div class="set-row"><div>Vollbild<small>Blendet die Statusleiste aus</small></div><button class="btn sec small" id="sFull">${document.fullscreenElement ? 'Beenden' : 'Einschalten'}</button></div>
+
+    <div class="sec-t">Musikquelle</div>
+    <div class="btnrow"><button class="btn small${isSrv ? '' : ' sec'}" id="sSrcSrv">Heimserver</button><button class="btn small${isSrv ? ' sec' : ''}" id="sSrcPc">pCloud</button></div>
+    ${isSrv ? srvHtml : pcHtml}
+    <div class="btnrow" style="margin-top:16px"><button class="btn sec small" id="sDemo">Demo laden</button>${lib ? '<button class="btn sec small" id="sClear">Bibliothek vom Handy entfernen</button>' : ''}</div>`;
   $('sSort').onchange = (e) => { S.sort = e.target.value; LS.set('sort', S.sort); applyFilters(); renderSettings(); };
   if ($('sShuffle')) $('sShuffle').onclick = () => { st.seed = Math.random(); applyFilters(); toast('Neu gemischt'); };
   $('sCols').oninput = (e) => { $('sColsV').textContent = e.target.value; setCols(+e.target.value); };
@@ -917,6 +1136,29 @@ function renderSettings() {
   $('sLabels').onclick = (e) => { S.labels = !S.labels; LS.set('labels', S.labels); e.target.classList.toggle('on', S.labels); renderGrid(true); };
   $('sRound').onclick = (e) => { S.round = !S.round; LS.set('round', S.round); e.target.classList.toggle('on', S.round); document.body.classList.toggle('round', S.round); };
   $('sFull').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { toast('Vollbild nicht möglich'); } renderSettings(); };
+  $('sSrcSrv').onclick = () => { S.src = 'server'; LS.set('src', 'server'); renderSettings(); };
+  $('sSrcPc').onclick = () => { S.src = 'pcloud'; LS.set('src', 'pcloud'); renderSettings(); };
+  $('sDemo').onclick = () => { loadDemo(); closeSheet(); };
+  if ($('sClear')) $('sClear').onclick = async () => { if (!confirm('Bibliothek und Cover vom Handy entfernen? Die Musik selbst bleibt am Server bzw. in pCloud.')) return; await DB.clearAll(); st.lib = null; st.stats = null; st.covers = new Map(); applyFilters(); renderSettings(); };
+
+  if (isSrv) {
+    $('sSrvLogin').onclick = async () => {
+      const m = $('sSrvMsg'), user = $('sUser').value, pw = $('sPw').value;
+      if (!user.trim() || !pw) { m.innerHTML = '<span class="bad">Benutzer und Passwort eintragen</span>'; return; }
+      if (onGitHub() && !$('sUrl').value.trim()) { m.innerHTML = '<span class="bad">Server-Adresse eintragen</span>'; return; }
+      m.textContent = 'Verbinde …';
+      try {
+        await srvLogin($('sUrl').value, user, pw);
+        renderSettings();
+        const firstLoad = !st.lib || st.lib.demo || st.lib.src !== 'server';
+        if (firstLoad) runServerSync(false); else fetchCovers();
+      } catch (e) { m.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`; }
+    };
+    if ($('sSrvLogout')) $('sSrvLogout').onclick = () => { S.srv = null; LS.del('srv'); renderSettings(); };
+    $('sBr').onchange = (e) => { S.br = +e.target.value; LS.set('br', S.br); };
+    $('sSync').onclick = () => runServerSync(false);
+    return;
+  }
   $('sCid').onchange = (e) => { S.clientId = e.target.value.trim(); LS.set('clientId', S.clientId); };
   $('sLogin').onclick = () => { S.clientId = $('sCid').value.trim(); LS.set('clientId', S.clientId); startLogin(); };
   if ($('sLogout')) $('sLogout').onclick = () => { S.auth = null; LS.del('auth'); linkCache.clear(); renderSettings(); };
@@ -934,9 +1176,7 @@ function renderSettings() {
   $('sLoadFile').onclick = () => $('sFile').click();
   $('sFile').onchange = (e) => { const f = e.target.files[0]; if (f) runImport((onProg) => copyFile(f, onProg)); };
   $('sLoadCloud').onclick = () => runImport(downloadPackFromCloud);
-  $('sDemo').onclick = () => { loadDemo(); closeSheet(); };
-  if ($('sClear')) $('sClear').onclick = async () => { if (!confirm('Bibliothek und Cover vom Handy entfernen? Die Musik in pCloud bleibt.')) return; await DB.clearAll(); st.lib = null; st.stats = null; st.covers = new Map(); applyFilters(); renderSettings(); };
-  if (S.auth) api('userinfo', {}).then(j => { const el = $('sUser'); if (el) el.textContent = '(' + j.email + ')'; }).catch(e => { const el = $('sUser'); if (el) el.innerHTML = `<span class="bad">- ${esc(e.message)}</span>`; });
+  if (S.auth) api('userinfo', {}).then(j => { const el = $('sUser2'); if (el) el.textContent = '(' + j.email + ')'; }).catch(e => { const el = $('sUser2'); if (el) el.innerHTML = `<span class="bad">- ${esc(e.message)}</span>`; });
 }
 async function downloadPackFromCloud(onProg) {
   const path = ($('sLibPath').value || '').trim(); S.libPath = path; LS.set('libPath', path);
@@ -1060,6 +1300,7 @@ function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on
   try { ok = await loadFromDB(); } catch (e) { console.warn(e); }
   if (!ok && window.PW_AUTODEMO) loadDemo(); else applyFilters(true);
   if (fromLogin) { renderSettings(); openSheet('settingsSheet'); }
+  checkServerUpdate();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
