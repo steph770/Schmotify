@@ -1,0 +1,27 @@
+# Schmotify auf der NAS
+# Projektordner: /volume1/docker/schmotify (darin schmotify.conf.template)
+# Ein kleiner Webserver (nginx): liefert die App aus und unter /musik/ die MP3s direkt aus dem Musikordner, nur lesend.
+services:
+  schmotify:
+    image: nginx:alpine
+    container_name: schmotify
+    environment:
+      - TZ=Europe/Vienna
+      # Schlüssel für die Musik: mindestens 16 Zeichen, nur a-z, A-Z, 0-9 und Bindestrich.
+      # Denselben Schlüssel trägst du in der App ein. Solange hier der Platzhalter steht, bleibt die Musik gesperrt.
+      - SCHMOTIFY_KEY=HIER_EIGENEN_SCHLUESSEL_EINTRAGEN
+    # nginx liest die Musik mit der Benutzer-ID 1026 (wie vorher Navidrome), damit die Ordnerrechte der NAS passen
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        addgroup -g 100 users 2>/dev/null
+        adduser -D -H -u 1026 -G users musik 2>/dev/null
+        sed -i 's/^user .*/user musik users;/' /etc/nginx/nginx.conf
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    volumes:
+      - /volume1/docker/schmotify/schmotify.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - "/volume1/New Stuff/Musik:/musik:ro"
+    ports:
+      - 4534:80
+    restart: unless-stopped

@@ -1,0 +1,44 @@
+# Schmotify auf der NAS: App von GitHub Pages, Musik direkt als Dateien aus dem Musikordner
+# Zuhause:   http://<NAS>:4534
+# Unterwegs: https://musik.<domain> (DSM-Reverse-Proxy auf Port 4534)
+# Der Schlüssel kommt beim Start aus SCHMOTIFY_KEY in der docker-compose.yml.
+
+limit_req_zone $binary_remote_addr zone=musik:1m rate=10r/s;
+
+# Nur ein gültiger Schlüssel (mind. 16 Zeichen a-z, A-Z, 0-9, Bindestrich) schaltet die Musik frei.
+# Fehlt er oder ist er ungültig, bleibt /musik/ ganz zu.
+map "${SCHMOTIFY_KEY}" $schluessel_ok {
+    "~^[A-Za-z0-9-]{16,}$"  1;
+    default                 0;
+}
+
+# Die Bibliotheksdatei immer neu prüfen, MP3s darf das Handy einen Tag zwischenspeichern
+map $uri $musik_cache {
+    "~*\.pwb$"  "no-cache";
+    default     "private, max-age=86400";
+}
+
+server {
+    listen 80;
+    server_name _;
+    resolver 127.0.0.11 valid=300s ipv6=off;
+
+    # MP3s und Bibliotheksdatei, nur mit ?k=SCHLÜSSEL
+    location /musik/ {
+        limit_req zone=musik burst=60 nodelay;
+        if ($schluessel_ok = 0) { return 403; }
+        if ($arg_k != "${SCHMOTIFY_KEY}") { return 403; }
+        alias /musik/;
+        autoindex off;
+        add_header Cache-Control $musik_cache;
+    }
+
+    # Die App selbst kommt von GitHub Pages, Updates landen so automatisch hier
+    location / {
+        set $gh steph770.github.io;
+        proxy_pass https://$gh/Schmotify$request_uri;
+        proxy_set_header Host $gh;
+        proxy_ssl_server_name on;
+        proxy_max_temp_file_size 0;
+    }
+}

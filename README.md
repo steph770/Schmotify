@@ -2,22 +2,30 @@
 
 Albumcover-Wand für die eigene Musiksammlung. Die App zeigt nur Alben als Cover-Raster, mit frei wählbarer Spaltenzahl (auch per Zwei-Finger-Zoom) und Filtern nach Genre, Jahr und Artist.
 
-Musikquelle ist ein eigener Heimserver mit [Navidrome](https://www.navidrome.org) (Subsonic-Schnittstelle). Die alte pCloud-Variante gibt es weiterhin als zweite Quelle.
+Die Bibliothek (Tags und verkleinerte Cover) liest ein PC-Programm (`indexer.html`) einmal aus und packt sie in eine Bibliotheksdatei `schmotify-bibliothek.pwb`. Die App speichert die Cover am Handy und holt nur noch die Musik. Musikquelle ist die eigene NAS, die pCloud-Variante gibt es weiterhin als zweite Quelle. Beide nutzen dieselbe Bibliotheksdatei.
 
-## Heimserver (Navidrome)
+## NAS (empfohlen)
 
-Ein kleiner nginx-Container liefert die App aus (von GitHub Pages durchgereicht) und leitet `/rest/` an Navidrome weiter. App und Musik laufen dadurch unter derselben Adresse:
+Ein kleiner nginx-Container auf der NAS liefert die App aus (von GitHub Pages durchgereicht) und unter `/musik/` die MP3s direkt aus dem Musikordner, nur lesend. Es läuft kein Musikserver mit, die NAS wird kaum belastet. Zugriff auf die Musik gibt es nur mit einem Schlüssel.
 
 - zuhause: `http://<NAS>:4534`
 - unterwegs: `https://musik.<domain>` (Reverse-Proxy auf Port 4534)
 
-In Schmotify unter Einstellungen → Heimserver mit dem Navidrome-Benutzer anmelden, die Adresse bleibt leer. Die Bibliothek wird geladen, die Cover landen im Hintergrund am Handy. Beim Öffnen prüft die App, ob Navidrome neu eingelesen hat, und gleicht dann automatisch ab.
+### Einrichtung
+1. Auf der NAS den Ordner `docker/schmotify` anlegen und `nas/schmotify.conf.template` hineinlegen.
+2. Im Container Manager ein Projekt `schmotify` mit Pfad `/volume1/docker/schmotify` anlegen, als Compose-Datei `nas/docker-compose.yml`. Dort bei `SCHMOTIFY_KEY` einen eigenen Schlüssel eintragen (mindestens 16 Zeichen, nur a-z, A-Z, 0-9 und Bindestrich) und den Musikordner prüfen.
+3. Indexer am PC über den Musikordner laufen lassen (siehe unten, Schritt 3) und `schmotify-bibliothek.pwb` direkt in den Musikordner speichern, sodass sie auf der NAS landet.
+4. Schmotify über die Adresse der NAS öffnen, als App installieren, unter Einstellungen → NAS den Schlüssel eintragen. Die Bibliothek lädt von selbst.
 
-Das Passwort wird nicht gespeichert, nur der Anmelde-Token der Subsonic-Schnittstelle (md5 aus Passwort und Salz).
+### Neue Alben
+Indexer erneut laufen lassen und die neue `.pwb` wieder in den Musikordner legen. Schmotify prüft beim Öffnen, ob die Datei auf der NAS neuer ist. Zuhause (http) lädt es sie von selbst, unterwegs gibt es einen Hinweis und den Knopf „Von der NAS laden“.
+
+### Hinweise
+- Die Pfade in der Bibliotheksdatei sind relativ zum gewählten Musikordner. Der Ordner auf der NAS muss gleich aufgebaut sein.
+- Die MP3s gehen in Originalqualität raus, es wird nichts umgerechnet.
+- Der Schlüssel steht im Link jeder Musikdatei (`?k=…`), deshalb nur über https von außen zugreifen.
 
 ## pCloud-Variante: Einrichtung (einmalig)
-
-Damit die Cover sofort da sind, liest ein PC-Programm (`indexer.html`) einmal alle Tags und Cover aus und packt sie in eine Bibliotheksdatei. Die App speichert die verkleinerten Cover am Handy und lädt nur noch die Musik aus pCloud.
 
 ### 1. Auf GitHub Pages stellen
 1. Neues Repository anlegen, z. B. `schmotify`.
@@ -63,7 +71,7 @@ Der Worker speichert nichts. Dein pCloud-Zugang wird bei jedem Abruf mitgeschick
 - Einstellungen: Abstand zwischen Covern, Titel auf den Covern, runde Ecken, Vollbild.
 
 ## Bibliothek aktualisieren
-Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in der App laden.
+Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in den Musikordner legen. Mit der NAS als Quelle merkt die App das von selbst, bei pCloud unter Einstellungen neu laden.
 
 ## Grenzen
 - Nur MP3 (andere Formate zählt der Indexer, überspringt sie aber).
@@ -73,6 +81,7 @@ Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in der App
 ## Dateien
 - `index.html` - die App
 - `indexer.html` - Bibliothek einlesen (am PC)
-- `worker.js` - Vermittler für Cloudflare Workers
+- `worker.js` - Vermittler für Cloudflare Workers (nur pCloud)
+- `nas/` - Webserver-Container für die NAS (Compose-Datei und nginx-Vorlage)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` - Installation als App und Offline-Start
 - `manifest-mobil.webmanifest`, `icon-mobil-*.png` - Symbol mit Globus für den Zugang von unterwegs (https)

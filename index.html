@@ -211,10 +211,10 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <div id="empty">
   <div class="welcome">
     <h1>Schmo<span>tify</span></h1>
-    <p>Deine Alben als Coverwand, Musik vom eigenen Heimserver.</p>
+    <p>Deine Alben als Coverwand, Musik direkt von deiner NAS.</p>
     <ol>
       <li>Einstellungen öffnen.</li>
-      <li>Mit deinem Benutzer am Heimserver anmelden.</li>
+      <li>Den Schlüssel der NAS eintragen.</li>
       <li>Die Bibliothek lädt von selbst - fertig.</li>
     </ol>
     <div class="btnrow">
@@ -265,7 +265,7 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <script>
 'use strict';
 /* =========================================================
-   Schmotify - Albumcover-Player für die eigene Musik (Heimserver mit Navidrome, alternativ pCloud)
+   Schmotify - Albumcover-Player für die eigene Musik (MP3s direkt von der NAS, alternativ pCloud)
    ========================================================= */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -284,7 +284,7 @@ const S = {
   sort: LS.get('sort', 'artist'),
   f: Object.assign({ genre: '', decade: 0, year: 0, artist: '', q: '' }, LS.get('filters2', {})),
   clientId: LS.get('clientId', ''), relay: LS.get('relay', ''), auth: LS.get('auth', null), basePath: LS.get('basePath', ''), libPath: LS.get('libPath', ''),
-  src: LS.get('src', 'server'), srv: LS.get('srv', null), br: LS.get('br', 0)
+  src: LS.get('src', 'nas') === 'pcloud' ? 'pcloud' : 'nas', key: LS.get('nasKey', '')
 };
 const saveFilters = () => LS.set('filters2', S.f);
 
@@ -334,7 +334,7 @@ const st = {
 function coverURL(a) {
   if (!a) return '';
   let u = st.urls.get(a.id); if (u) return u;
-  const c = st.covers.get(a.id); if (!c) return srvCover(a);
+  const c = st.covers.get(a.id); if (!c) return '';
   u = typeof c === 'string' ? c : URL.createObjectURL(c);
   st.urls.set(a.id, u); return u;
 }
@@ -556,7 +556,7 @@ function renderAlbum() {
   }).join('');
   const meta = [a.y ? `<a data-year="${a.y}">${a.y}</a>` : '', ...a.g.slice(0, 3).map(g => `<a data-genre="${esc(g)}">${esc(g)}</a>`), `${a.tr.length} Titel`, a._dur ? fmtTime(a._dur) : ''].filter(Boolean).join(' · ');
   $('albumBody').innerHTML =
-    (u ? `<img class="al-cover" src="${esc(srvCover(a, 800) || u)}" data-fb="${esc(u)}" onerror="if(this.dataset.fb&&this.src!==this.dataset.fb)this.src=this.dataset.fb" alt="">` : `<div class="al-ph" style="${phStyle(a)}">${esc(a.al)}</div>`) +
+    (u ? `<img class="al-cover" src="${esc(u)}" alt="">` : `<div class="al-ph" style="${phStyle(a)}">${esc(a.al)}</div>`) +
     `<p class="al-title">${esc(a.al)}</p><div class="al-artist" data-artist="${esc(a.aa)}">${esc(a.aa)}</div><div class="al-meta">${meta}</div>
      <div class="btnrow"><button class="btn" id="alPlay">${ICON_PLAY} Abspielen</button><button class="btn sec" id="alShuffle">Zufall</button></div>
      <div class="tracks">${rows}</div>`;
@@ -713,7 +713,8 @@ function relayURL(path) {
 }
 async function trackURL(t) {
   if (st.lib && st.lib.demo) return demoAudio(t);
-  if (st.lib && st.lib.src === 'server') return srvStreamURL(t);
+  if (st.lib && st.lib.src === 'server') throw Object.assign(new Error('Die Bibliothek stammt noch von Navidrome. Bitte unter Einstellungen → NAS neu laden.'), { code: 'relib' });
+  if (S.src === 'nas') return nasURL(t.p);
   const path = joinPath(basePath(), t.p);
   if (S.relay) {
     if (!S.auth) throw Object.assign(new Error('Nicht mit pCloud verbunden'), { code: 'auth' });
@@ -736,181 +737,60 @@ async function trackURL(t) {
   return url;
 }
 
-/* ---------- Heimserver (Navidrome, Subsonic-Schnittstelle) ---------- */
-// Kleines MD5 für die Subsonic-Anmeldung (Token = md5(Passwort + Salz)), arbeitet auf UTF-8-Bytes
-function md5(str) {
-  const b = new TextEncoder().encode(str), n = ((b.length + 8) >>> 6) + 1, w = new Uint32Array(n * 16);
-  for (let i = 0; i < b.length; i++) w[i >> 2] |= b[i] << ((i % 4) * 8);
-  w[b.length >> 2] |= 0x80 << ((b.length % 4) * 8); w[n * 16 - 2] = b.length * 8;
-  const K = [], R = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
-  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
-  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
-  for (let o = 0; o < w.length; o += 16) {
-    let A = a0, B = b0, C = c0, D = d0;
-    for (let i = 0; i < 64; i++) {
-      let F, g; const r = i >> 4;
-      if (r === 0) { F = (B & C) | (~B & D); g = i; } else if (r === 1) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
-      else if (r === 2) { F = B ^ C ^ D; g = (3 * i + 5) % 16; } else { F = C ^ (B | ~D); g = (7 * i) % 16; }
-      const s = R[r * 4 + (i % 4)], x = (A + F + K[i] + w[o + g]) >>> 0;
-      A = D; D = C; C = B; B = (B + ((x << s) | (x >>> (32 - s)))) >>> 0;
-    }
-    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
-  }
-  return [a0, b0, c0, d0].map(v => [0, 8, 16, 24].map(k => ((v >>> k) & 255).toString(16).padStart(2, '0')).join('')).join('');
-}
+/* ---------- NAS (MP3s und Bibliotheksdatei direkt vom Webserver der NAS) ---------- */
+// Der kleine nginx-Container auf der NAS liefert die App aus und unter /musik/ den Musikordner.
+// Zugriff nur mit Schlüssel (?k=...), der Schlüssel steht in der docker-compose.yml.
+const NAS_LIB = 'schmotify-bibliothek.pwb';
 const onGitHub = () => /\.github\.io$/i.test(location.hostname);
-// Leere Adresse = Schmotify wird vom Heimserver selbst ausgeliefert (gleiche Adresse für App und Musik)
-function srvBase(srv) { srv = srv || S.srv || {}; const u = (srv.url || '').trim().replace(/\/+$/, ''); return u || (onGitHub() ? '' : location.origin); }
-function srvURL(method, params, srv) {
-  srv = srv || S.srv;
-  const p = new URLSearchParams({ u: srv.u, t: srv.t, s: srv.s, v: '1.16.1', c: 'Schmotify', f: 'json' });
-  for (const k in params || {}) p.set(k, params[k]);
-  return `${srvBase(srv)}/rest/${method}?${p}`;
+const keyOk = (k) => /^[A-Za-z0-9-]{16,}$/.test(k || '');
+function nasURL(rel, key) {
+  key = key == null ? S.key : key;
+  if (onGitHub()) throw new Error('Für die Musik von der NAS Schmotify über die Adresse der NAS öffnen');
+  if (!key) throw Object.assign(new Error('Kein Schlüssel für die NAS eingetragen'), { code: 'auth' });
+  return location.origin + '/musik/' + rel.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/') + '?k=' + encodeURIComponent(key);
 }
-async function sub(method, params, srv) {
-  srv = srv || S.srv;
-  if (!srv || !srv.t) throw Object.assign(new Error('Nicht am Heimserver angemeldet'), { code: 'auth' });
-  if (!srvBase(srv)) throw new Error('Bitte die Server-Adresse eintragen');
-  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 30000);
-  let j;
-  try { const r = await fetch(srvURL(method, params, srv), { signal: ctl.signal }); j = await r.json(); }
-  catch (e) { throw new Error(e.name === 'AbortError' ? 'Heimserver antwortet nicht' : 'Heimserver nicht erreichbar (' + srvBase(srv) + ')'); }
-  finally { clearTimeout(to); }
-  const r = j && j['subsonic-response'];
-  if (!r) throw new Error('Unerwartete Antwort vom Heimserver');
-  if (r.status !== 'ok') {
-    const c = r.error && r.error.code;
-    const e = new Error(c === 40 ? 'Benutzername oder Passwort falsch' : ((r.error && r.error.message) || 'Fehler vom Heimserver'));
-    if (c === 40 || c === 41 || c === 10) e.code = 'auth';
-    throw e;
-  }
-  return r;
-}
-async function srvLogin(url, user, pw) {
-  const s = Array.from(crypto.getRandomValues(new Uint8Array(8)), x => x.toString(16).padStart(2, '0')).join('');
-  const srv = { url: (url || '').trim().replace(/\/+$/, ''), u: user.trim(), s, t: md5(pw + s) };
-  const r = await sub('ping', {}, srv);
-  srv.info = (r.type ? r.type[0].toUpperCase() + r.type.slice(1) : 'Subsonic') + (r.serverVersion ? ' ' + r.serverVersion.split(' ')[0] : '');
-  S.srv = srv; LS.set('srv', srv);
-  return srv;
-}
-function srvStreamURL(t) {
-  if (!S.srv || !S.srv.t) throw Object.assign(new Error('Nicht am Heimserver angemeldet'), { code: 'auth' });
-  const p = { id: t.p }; if (S.br) p.maxBitRate = S.br;
-  return srvURL('stream', p);
-}
-const srvCover = (a, size) => (a && a.cv && S.srv && S.srv.t && srvBase()) ? srvURL('getCoverArt', { id: a.cv, size: size || 300 }) : '';
-
-// Gesamte Bibliothek holen: Alben über getAlbumList2, Titel über search3 mit leerer Suche
-async function syncServer(onProg) {
-  const N = 500, raw = [];
-  for (let off = 0; ; off += N) {
-    const r = await sub('getAlbumList2', { type: 'alphabeticalByArtist', size: N, offset: off });
-    const l = (r.albumList2 && r.albumList2.album) || [];
-    raw.push(...l); onProg(0.05, `Lade Alben … ${raw.length}`);
-    if (l.length < N) break;
-  }
-  const total = raw.reduce((s, a) => s + (a.songCount || 0), 0) || 1;
-  const byAlbum = new Map(); let got = 0;
-  for (let off = 0; ; off += N) {
-    const r = await sub('search3', { query: '""', songCount: N, songOffset: off, albumCount: 0, artistCount: 0 });
-    const l = (r.searchResult3 && r.searchResult3.song) || [];
-    for (const s of l) { if (!byAlbum.has(s.albumId)) byAlbum.set(s.albumId, []); byAlbum.get(s.albumId).push(s); }
-    got += l.length; onProg(0.05 + 0.85 * Math.min(1, got / total), `Lade Titel … ${got} / ${total}`);
-    if (l.length < N) break;
-  }
-  if (!got && raw.length) {
-    // Server liefert bei leerer Suche nichts: Alben einzeln abfragen (langsamer)
-    let i = 0, done = 0;
-    const work = async () => { while (i < raw.length) { const a = raw[i++]; try { const r = await sub('getAlbum', { id: a.id }); byAlbum.set(a.id, r.album.song || []); } catch {} onProg(0.05 + 0.85 * (++done / raw.length), `Lade Alben einzeln … ${done} / ${raw.length}`); } };
-    await Promise.all([work(), work(), work(), work()]);
-  }
-  const albums = [];
-  for (const a of raw) {
-    const songs = (byAlbum.get(a.id) || []).sort((x, y) => ((x.discNumber || 1) - (y.discNumber || 1)) || ((x.track || 0) - (y.track || 0)));
-    if (!songs.length) continue;
-    const aa = a.artist || songs[0].artist || 'Unbekannt';
-    const others = [...new Set(songs.map(s => s.artist).filter(x => x && x !== aa))];
-    const g = (a.genres && a.genres.length ? a.genres.map(x => x.name) : [a.genre || songs[0].genre]).filter(Boolean);
-    albums.push({
-      id: a.id, al: a.name || a.album || 'Ohne Titel', aa, ar: others.length <= 4 ? [aa, ...others] : [aa], g: [...new Set(g)],
-      y: a.year || songs[0].year || 0, m: Date.parse(a.created) || 0, cv: a.coverArt || '',
-      tr: songs.map(s => ({ t: s.title, a: s.artist && s.artist !== aa ? s.artist : '', n: s.track || 0, d: s.discNumber || 1, s: s.duration || 0, p: s.id }))
-    });
-  }
-  onProg(0.95, 'Speichere …');
-  const old = await DB.getMeta();
-  if (!old || old.src !== 'server') await DB.clearAll();
-  else {
-    // Cover von Alben behalten, die es noch gibt
-    const keep = new Set(albums.map(a => a.id));
-    const keys = await DB.tx('covers', 'readonly', s => DB.req(s.getAllKeys()));
-    const gone = keys.filter(k => !keep.has(k));
-    if (gone.length) await DB.tx('covers', 'readwrite', s => { gone.forEach(k => s.delete(k)); });
-  }
-  const lib = { albums, src: 'server', created: Date.now() };
-  await DB.tx('meta', 'readwrite', s => { s.put(lib, 'library'); });
-  return lib;
-}
-async function runServerSync(quiet) {
-  if (CV.sync) return; CV.sync = true;
-  const bar = $('sProg'), msg = $('sMsg');
-  const prog = (p, text) => { const b = $('sProg'), m = $('sMsg'); if (!b) return; b.classList.add('on'); b.firstChild.style.width = (p * 100) + '%'; if (text && m) m.textContent = text; };
+// Kopfdaten der Bibliotheksdatei auf der NAS: {status, size, mod}
+async function nasHead(key) {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 15000);
   try {
-    prog(0, 'Verbinde …');
-    const keepF = quiet;
-    const lib = await syncServer(prog);
-    st.urls.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); }); st.urls.clear();
-    st.covers = await DB.getCovers(); prepareLibrary(lib);
-    if (!keepF) { S.f = emptyF(); saveFilters(); closeRoll(); }
-    applyFilters(keepF);
-    prog(1, `Fertig: ${lib.albums.length} Alben ✓`);
-    if (!quiet) toast(`${lib.albums.length} Alben geladen`); else toast('Bibliothek aktualisiert');
-    setTimeout(() => { if (stack.includes('settingsSheet')) renderSettings(); }, 1500);
-    fetchCovers();
+    const r = await fetch(nasURL(NAS_LIB, key), { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+    return { status: r.status, size: +r.headers.get('Content-Length') || 0, mod: Date.parse(r.headers.get('Last-Modified') || '') || 0 };
   } catch (e) {
-    if (bar) bar.classList.remove('on');
-    if (!quiet && msg) msg.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`;
-    else if (!quiet) toast(e.message || String(e));
-  } finally { CV.sync = false; }
+    if (e.code === 'auth' || /Adresse der NAS/.test(e.message)) throw e;
+    throw new Error(e.name === 'AbortError' ? 'NAS antwortet nicht' : 'NAS nicht erreichbar');
+  } finally { clearTimeout(to); }
 }
-// Cover im Hintergrund aufs Handy holen, damit das Raster sofort und auch ohne Netz da ist
-const CV = { running: false, sync: false, done: 0, todo: 0 };
-async function fetchCovers() {
-  if (CV.running || !st.lib || st.lib.src !== 'server' || !S.srv || !S.srv.t) return;
-  const todo = st.lib.albums.filter(a => a.cv && !(st.covers.get(a.id) instanceof Blob));
-  if (!todo.length) return;
-  CV.running = true; CV.done = 0; CV.todo = todo.length;
-  const lib = st.lib; let i = 0, fails = 0;
-  const work = async () => {
-    while (i < todo.length && st.lib === lib && fails < 25) {
-      const a = todo[i++];
-      try {
-        const r = await fetch(srvURL('getCoverArt', { id: a.cv, size: 300 }));
-        const ct = r.headers.get('Content-Type') || '';
-        if (r.ok && ct.startsWith('image/')) {
-          const b = await r.blob();
-          await DB.tx('covers', 'readwrite', s => { s.put(b, a.id); });
-          st.covers.set(a.id, b); fails = 0;
-        } else fails++;
-      } catch { fails++; }
-      CV.done++;
-      const m = $('sCov'); if (m) m.textContent = `Cover am Handy: ${CV.done} / ${CV.todo}`;
-    }
-  };
-  try { await Promise.all([work(), work(), work(), work()]); } finally { CV.running = false; }
-  const m = $('sCov'); if (m) m.textContent = fails >= 25 ? 'Cover-Download unterbrochen (Server nicht erreichbar)' : 'Alle Cover am Handy ✓';
+const nasStatusText = (h) => h.status === 403 ? 'Schlüssel passt nicht' : h.status === 404 ? `${NAS_LIB} liegt nicht im Musikordner der NAS` : h.status === 200 ? '' : 'Fehler ' + h.status + ' von der NAS';
+const fmtMB = (b) => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1048576).toFixed(b < 10485760 ? 1 : 0).replace('.', ',') + ' MB';
+async function downloadPackFromNAS(onProg) {
+  const h = await nasHead();
+  if (h.status !== 200) throw Object.assign(new Error(nasStatusText(h)), { code: h.status === 403 ? 'auth' : '' });
+  onProg(0.02, 'Lade Bibliothek von der NAS …');
+  let r;
+  try { r = await fetch(nasURL(NAS_LIB), { cache: 'no-store' }); } catch { throw new Error('NAS nicht erreichbar'); }
+  if (!r.ok) throw new Error('Download fehlgeschlagen (' + r.status + ')');
+  const total = +r.headers.get('content-length') || h.size || 0;
+  const rd = r.body.getReader(); const chunks = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onProg(total ? got / total * 0.5 : 0.25, total ? `Lade ${fmtMB(got)} / ${fmtMB(total)}` : `Lade … ${fmtMB(got)}`); }
+  const blob = new Blob(chunks);
+  blob.meta = { fileMod: Date.parse(r.headers.get('Last-Modified') || '') || h.mod, fileSize: blob.size };
+  return blob;
 }
-// Beim Start nachsehen, ob der Server seit dem letzten Abgleich neu eingelesen hat
-async function checkServerUpdate() {
-  if (!S.srv || !S.srv.t || !srvBase()) return;
-  if (st.lib && !st.lib.demo && st.lib.src && st.lib.src !== 'server') return;
-  try {
-    const r = await sub('getScanStatus', {});
-    const last = Date.parse((r.scanStatus && r.scanStatus.lastScan) || '') || 0;
-    if (!st.lib || st.lib.demo || (last && last > st.lib.created)) runServerSync(!!(st.lib && !st.lib.demo));
-    else fetchCovers();
-  } catch (e) { if (e.code === 'auth') toast('Heimserver: bitte in den Einstellungen neu anmelden'); }
+// Beim Start: Gibt es auf der NAS eine neuere Bibliotheksdatei? Zuhause (http) gleich laden, unterwegs nur Hinweis.
+const NAS = { newer: null };
+async function checkNASUpdate() {
+  if (S.src !== 'nas' || !S.key || onGitHub()) return;
+  let h;
+  try { h = await nasHead(); } catch { return; }
+  if (h.status === 403) { toast('NAS: Schlüssel passt nicht, bitte in den Einstellungen prüfen'); return; }
+  if (h.status !== 200) return;
+  const lib = st.lib;
+  const usable = lib && !lib.demo && lib.src !== 'server';
+  if (usable && lib.fileMod && h.mod <= lib.fileMod) { NAS.newer = null; return; }
+  if (usable && !lib.fileMod && h.mod && h.mod <= lib.created) { NAS.newer = null; return; }
+  NAS.newer = h;
+  if (!usable || location.protocol === 'http:') runImport(downloadPackFromNAS, { quiet: usable });
+  else toast(`Neue Bibliothek auf der NAS (${fmtMB(h.size)}) - unter Einstellungen laden`);
 }
 
 /* ---------- Player ---------- */
@@ -935,7 +815,9 @@ async function playIndex(i) {
     prefetchNext();
   } catch (e) {
     if (token !== P.loading) return;
-    if (e.auth || e.code === 'auth') { toast(st.lib && st.lib.src === 'server' ? 'Bitte in den Einstellungen am Heimserver anmelden' : 'Bitte in den Einstellungen (neu) mit pCloud verbinden'); return; }
+    if (e.name === 'NotSupportedError') return; // Grund kommt über das error-Ereignis des Players
+    if (e.code === 'relib') { toast(e.message); return; }
+    if (e.auth || e.code === 'auth') { toast(S.src === 'nas' ? 'Bitte in den Einstellungen den Schlüssel der NAS eintragen' : 'Bitte in den Einstellungen (neu) mit pCloud verbinden'); return; }
     if (e.code === 2009 || e.code === 2005) { toast('Datei nicht gefunden: ' + P.cur.track.p.split('/').pop() + ' - Basis-Pfad prüfen'); }
     else toast('Wiedergabe-Fehler: ' + (e.message || e));
     if (e.code === 2009 && i + 1 < P.queue.length) setTimeout(() => token === P.loading && playIndex(i + 1), 1200);
@@ -950,13 +832,14 @@ audio.addEventListener('play', updatePlayIcons);
 audio.addEventListener('pause', updatePlayIcons);
 audio.addEventListener('error', async () => {
   if (!P.cur || !audio.src) return;
-  if (st.lib && st.lib.src === 'server') {
-    // Fehlermeldung des Heimservers auslesen (kommt als JSON statt Musik)
+  if (S.src === 'nas' && audio.src.startsWith(location.origin + '/musik/')) {
+    // Grund vom Webserver der NAS holen: Schlüssel falsch, Datei fehlt oder NAS weg
     let msg = 'Titel lässt sich nicht abspielen';
-    try { const r = await fetch(audio.src, { headers: { Range: 'bytes=0-1' } }); const ct = r.headers.get('Content-Type') || ''; if (ct.includes('json')) { const j = await r.json(); const er = j['subsonic-response'] && j['subsonic-response'].error; if (er) msg = er.code === 40 ? 'Heimserver: Anmeldung abgelaufen, bitte neu anmelden' : 'Heimserver: ' + er.message; } else if (!r.ok) msg = 'Heimserver-Fehler ' + r.status; }
-    catch { msg = 'Heimserver nicht erreichbar'; }
+    try { const r = await fetch(audio.src, { headers: { Range: 'bytes=0-1' }, cache: 'no-store' }); if (r.status === 403) msg = 'NAS: Schlüssel passt nicht'; else if (r.status === 404) msg = 'Nicht auf der NAS: ' + P.cur.track.p.split('/').pop(); else if (!r.ok) msg = 'NAS-Fehler ' + r.status; }
+    catch { msg = 'NAS nicht erreichbar'; }
     if (P.retried === P.i) { toast(msg + ' - springe weiter'); P.retried = -1; setTimeout(next, 1200); return; }
     P.retried = P.i; toast(msg);
+    if (/^Nicht auf der NAS/.test(msg) && P.i + 1 < P.queue.length) { P.retried = -1; setTimeout(next, 1500); }
     return;
   }
   if (S.relay && audio.src.startsWith(S.relay)) {
@@ -1030,7 +913,7 @@ if ('mediaSession' in navigator) {
 }
 
 /* ---------- Bibliothek importieren ---------- */
-async function importPack(blob, onProg) {
+async function importPack(blob, onProg, extra) {
   const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
   if (String.fromCharCode(...head.slice(0, 4)) !== 'PWB1') throw new Error('Das ist keine Schmotify-Bibliotheksdatei (.pwb)');
   const len = new DataView(head.buffer).getUint32(4, true);
@@ -1047,7 +930,7 @@ async function importPack(blob, onProg) {
     onProg && onProg(Math.min(1, (i + B) / albums.length));
   }
   albums.forEach(a => delete a.c);
-  const lib = { albums, basePath: meta.basePath || '/', created: meta.created || Date.now(), coverSize: meta.coverSize };
+  const lib = Object.assign({ albums, basePath: meta.basePath || '/', created: meta.created || Date.now(), coverSize: meta.coverSize }, extra || blob.meta || {});
   await DB.tx('meta', 'readwrite', s => { s.put(lib, 'library'); });
   return lib;
 }
@@ -1056,44 +939,41 @@ async function loadFromDB() {
   st.covers = await DB.getCovers(); st.urls.clear();
   prepareLibrary(lib); return true;
 }
-async function afterImport(lib) {
+async function afterImport(lib, quiet) {
   st.urls.forEach((u) => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); });
   st.urls.clear();
   st.covers = await DB.getCovers();
   prepareLibrary(lib);
-  S.f = emptyF(); saveFilters(); closeRoll();
-  applyFilters();
-  toast(`${lib.albums.length} Alben geladen`);
+  if (!quiet) { S.f = emptyF(); saveFilters(); closeRoll(); }
+  applyFilters(!!quiet);
+  toast(quiet ? `Bibliothek aktualisiert: ${lib.albums.length} Alben` : `${lib.albums.length} Alben geladen`);
 }
 
 /* ---------- Einstellungen ---------- */
 function renderSettings() {
   const lib = st.lib;
-  const libInfo = lib ? (lib.demo ? 'Demo-Bibliothek aktiv' : `${lib.albums.length} Alben · ${lib.albums.reduce((s, a) => s + a.tr.length, 0)} Titel · ${lib.src === 'server' ? 'vom Heimserver, abgeglichen' : 'aus pCloud, eingelesen'} am ${new Date(lib.created).toLocaleDateString('de-AT')}`) : 'Noch keine Bibliothek geladen';
+  const libInfo = lib ? (lib.demo ? 'Demo-Bibliothek aktiv' : lib.src === 'server' ? '<span class="bad">Noch die Navidrome-Bibliothek, bitte neu laden</span>' : `${lib.albums.length} Alben · ${lib.albums.reduce((s, a) => s + a.tr.length, 0)} Titel · eingelesen am ${new Date(lib.created).toLocaleDateString('de-AT')}`) : 'Noch keine Bibliothek geladen';
   const defLib = joinPath(S.basePath || (lib && !lib.demo && lib.basePath) || '/Musik', 'schmotify-bibliothek.pwb');
-  const srv = S.srv || {};
-  const isSrv = S.src !== 'pcloud';
-  const srvHtml = `
-    <div class="sec-t">Heimserver</div>
-    <p class="note">Status: ${srv.t ? `<span class="ok">angemeldet</span> als <b>${esc(srv.u)}</b>${srv.info ? ' · ' + esc(srv.info) : ''}` : '<span class="bad">nicht angemeldet</span>'}</p>
-    <form id="sSrvForm" autocomplete="on" onsubmit="return false">
-      <label class="note" for="sUrl">Server-Adresse${onGitHub() ? '' : ' (leer lassen = diese Seite)'}</label>
-      <input class="field" id="sUrl" name="url" value="${esc(srv.url || '')}" placeholder="${onGitHub() ? 'https://musik.schmorn.duckdns.org' : esc(location.origin)}" autocomplete="url" inputmode="url">
-      <label class="note" for="sUser" style="display:block;margin-top:10px">Benutzer</label>
-      <input class="field" id="sUser" name="username" value="${esc(srv.u || '')}" autocomplete="username" autocapitalize="none">
-      <label class="note" for="sPw" style="display:block;margin-top:10px">Passwort</label>
-      <input class="field" id="sPw" name="password" type="password" autocomplete="current-password" placeholder="${srv.t ? 'nur zum neu Anmelden nötig' : ''}">
-      <div class="btnrow" style="margin-top:10px"><button class="btn small" id="sSrvLogin" type="submit">${srv.t ? 'Neu anmelden' : 'Anmelden'}</button>${srv.t ? '<button class="btn sec small" id="sSrvLogout" type="button">Abmelden</button>' : ''}<span class="note" id="sSrvMsg"></span></div>
+  const isNas = S.src === 'nas';
+  const nasHtml = `
+    <div class="sec-t">NAS</div>
+    ${onGitHub() ? '<p class="note"><span class="bad">Diese Seite läuft auf GitHub.</span> Für die Musik von der NAS Schmotify über die Adresse der NAS öffnen (zuhause bzw. unterwegs).</p>' : ''}
+    <p class="note">Status: ${S.key ? '<span class="ok">Schlüssel gespeichert</span>' : '<span class="bad">kein Schlüssel</span>'}</p>
+    <form id="sKeyForm" onsubmit="return false">
+      <label class="note" for="sKey">Schlüssel (steht in der docker-compose.yml bei SCHMOTIFY_KEY)</label>
+      <input class="field" id="sKey" type="password" value="${esc(S.key)}" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <div class="btnrow" style="margin-top:10px"><button class="btn small" id="sKeySave" type="submit">Speichern und prüfen</button><button class="btn sec small" id="sKeyShow" type="button">Anzeigen</button><span class="note" id="sKeyMsg"></span></div>
     </form>
-    <div class="set-row" style="margin-top:8px"><div>Streaming-Qualität<small>Weniger Daten unterwegs. Umgewandelte Titel lassen sich schlechter spulen.</small></div><select class="field" id="sBr" style="width:42%">${[[0, 'Original'], [320, '320 kbit/s'], [192, '192 kbit/s'], [128, '128 kbit/s']].map(([v, l]) => `<option value="${v}"${+S.br === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
 
     <div class="sec-t">Bibliothek</div>
     <p class="note">${libInfo}</p>
-    <div class="btnrow"><button class="btn small" id="sSync"${srv.t ? '' : ' disabled'}>Jetzt mit dem Server abgleichen</button></div>
+    <p class="note" id="sNasFile"></p>
+    <div class="btnrow"><button class="btn small" id="sLoadNas"${S.key && !onGitHub() ? '' : ' disabled'}>Von der NAS laden</button><button class="btn sec small" id="sLoadFile">Datei wählen …</button></div>
+    <input type="file" id="sFile" hidden>
     <div class="progress" id="sProg"><i></i></div>
     <p class="note" id="sMsg"></p>
-    <p class="note" id="sCov">${lib && lib.src === 'server' ? (CV.running ? `Cover am Handy: ${CV.done} / ${CV.todo}` : `Cover am Handy: ${lib.albums.filter(a => st.covers.get(a.id) instanceof Blob).length} / ${lib.albums.filter(a => a.cv).length}`) : ''}</p>
-    <p class="note">Neue Alben erkennt der Server von selbst (spätestens nach ein paar Stunden). Schmotify gleicht beim Öffnen automatisch ab.</p>`;
+    <p class="note">Nach neuen Alben am PC den Indexer laufen lassen und <code>${NAS_LIB}</code> in den Musikordner legen. Schmotify merkt die neue Datei beim Öffnen und lädt sie zuhause von selbst, unterwegs auf Knopfdruck.</p>
+    <p class="note">Bibliothek einlesen (am PC): <a href="indexer.html" style="color:var(--acc)">indexer.html</a></p>`;
   const pcHtml = `
     <div class="sec-t">pCloud</div>
     <p class="note">Status: ${S.auth ? '<span class="ok">verbunden</span> <span id="sUser2"></span>' : '<span class="bad">nicht verbunden</span>'}</p>
@@ -1126,8 +1006,9 @@ function renderSettings() {
     <div class="set-row"><div>Vollbild<small>Blendet die Statusleiste aus</small></div><button class="btn sec small" id="sFull">${document.fullscreenElement ? 'Beenden' : 'Einschalten'}</button></div>
 
     <div class="sec-t">Musikquelle</div>
-    <div class="btnrow"><button class="btn small${isSrv ? '' : ' sec'}" id="sSrcSrv">Heimserver</button><button class="btn small${isSrv ? ' sec' : ''}" id="sSrcPc">pCloud</button></div>
-    ${isSrv ? srvHtml : pcHtml}
+    <div class="btnrow"><button class="btn small${isNas ? '' : ' sec'}" id="sSrcNas">NAS</button><button class="btn small${isNas ? ' sec' : ''}" id="sSrcPc">pCloud</button></div>
+    <p class="note">Die Bibliothek gilt für beide Quellen, umgeschaltet wird nur, woher die Musik kommt.</p>
+    ${isNas ? nasHtml : pcHtml}
     <div class="btnrow" style="margin-top:16px"><button class="btn sec small" id="sDemo">Demo laden</button>${lib ? '<button class="btn sec small" id="sClear">Bibliothek vom Handy entfernen</button>' : ''}</div>`;
   $('sSort').onchange = (e) => { S.sort = e.target.value; LS.set('sort', S.sort); applyFilters(); renderSettings(); };
   if ($('sShuffle')) $('sShuffle').onclick = () => { st.seed = Math.random(); applyFilters(); toast('Neu gemischt'); };
@@ -1136,27 +1017,40 @@ function renderSettings() {
   $('sLabels').onclick = (e) => { S.labels = !S.labels; LS.set('labels', S.labels); e.target.classList.toggle('on', S.labels); renderGrid(true); };
   $('sRound').onclick = (e) => { S.round = !S.round; LS.set('round', S.round); e.target.classList.toggle('on', S.round); document.body.classList.toggle('round', S.round); };
   $('sFull').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { toast('Vollbild nicht möglich'); } renderSettings(); };
-  $('sSrcSrv').onclick = () => { S.src = 'server'; LS.set('src', 'server'); renderSettings(); };
+  $('sSrcNas').onclick = () => { S.src = 'nas'; LS.set('src', 'nas'); renderSettings(); };
   $('sSrcPc').onclick = () => { S.src = 'pcloud'; LS.set('src', 'pcloud'); renderSettings(); };
   $('sDemo').onclick = () => { loadDemo(); closeSheet(); };
-  if ($('sClear')) $('sClear').onclick = async () => { if (!confirm('Bibliothek und Cover vom Handy entfernen? Die Musik selbst bleibt am Server bzw. in pCloud.')) return; await DB.clearAll(); st.lib = null; st.stats = null; st.covers = new Map(); applyFilters(); renderSettings(); };
+  if ($('sClear')) $('sClear').onclick = async () => { if (!confirm('Bibliothek und Cover vom Handy entfernen? Die Musik selbst bleibt auf der NAS bzw. in pCloud.')) return; await DB.clearAll(); st.lib = null; st.stats = null; st.covers = new Map(); applyFilters(); renderSettings(); };
 
-  if (isSrv) {
-    $('sSrvLogin').onclick = async () => {
-      const m = $('sSrvMsg'), user = $('sUser').value, pw = $('sPw').value;
-      if (!user.trim() || !pw) { m.innerHTML = '<span class="bad">Benutzer und Passwort eintragen</span>'; return; }
-      if (onGitHub() && !$('sUrl').value.trim()) { m.innerHTML = '<span class="bad">Server-Adresse eintragen</span>'; return; }
-      m.textContent = 'Verbinde …';
+  if (isNas) {
+    const showFile = async () => {
+      const el = $('sNasFile'); if (!el || !S.key || onGitHub()) return;
       try {
-        await srvLogin($('sUrl').value, user, pw);
-        renderSettings();
-        const firstLoad = !st.lib || st.lib.demo || st.lib.src !== 'server';
-        if (firstLoad) runServerSync(false); else fetchCovers();
-      } catch (e) { m.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`; }
+        const h = await nasHead(); if (!$('sNasFile')) return;
+        el.innerHTML = h.status === 200 ? `Datei auf der NAS: ${fmtMB(h.size)}, Stand ${new Date(h.mod).toLocaleString('de-AT', { dateStyle: 'short', timeStyle: 'short' })}${NAS.newer || (st.lib && st.lib.fileMod && h.mod > st.lib.fileMod) ? ' · <span class="ok">neuer als am Handy</span>' : ''}` : `<span class="bad">${esc(nasStatusText(h))}</span>`;
+      } catch (e) { el.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`; }
     };
-    if ($('sSrvLogout')) $('sSrvLogout').onclick = () => { S.srv = null; LS.del('srv'); renderSettings(); };
-    $('sBr').onchange = (e) => { S.br = +e.target.value; LS.set('br', S.br); };
-    $('sSync').onclick = () => runServerSync(false);
+    $('sKeyShow').onclick = () => { const f = $('sKey'); const on = f.type === 'password'; f.type = on ? 'text' : 'password'; $('sKeyShow').textContent = on ? 'Verbergen' : 'Anzeigen'; };
+    $('sKeySave').onclick = async () => {
+      const k = $('sKey').value.trim(), m = $('sKeyMsg');
+      if (!keyOk(k)) { m.innerHTML = '<span class="bad">Mindestens 16 Zeichen, nur Buchstaben a-z, Ziffern und Bindestrich</span>'; return; }
+      if (onGitHub()) { S.key = k; LS.set('nasKey', k); m.innerHTML = '<span class="ok">gespeichert</span>'; return; }
+      m.textContent = 'Prüfe …';
+      let h;
+      try { h = await nasHead(k); } catch (e) { m.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`; return; }
+      if (h.status === 403) { m.innerHTML = '<span class="bad">Schlüssel passt nicht</span>'; return; }
+      S.key = k; LS.set('nasKey', k);
+      renderSettings();
+      const m2 = $('sKeyMsg');
+      if (h.status !== 200) { if (m2) m2.innerHTML = `<span class="bad">${esc(nasStatusText(h))}</span>`; return; }
+      if (m2) m2.innerHTML = '<span class="ok">passt ✓</span>';
+      if (!st.lib || st.lib.demo || st.lib.src === 'server') runImport(downloadPackFromNAS);
+    };
+    $('sLoadNas').onclick = () => runImport(downloadPackFromNAS);
+    $('sLoadFile').onclick = () => $('sFile').click();
+    $('sFile').onchange = (e) => { const f = e.target.files[0]; if (f) runImport((onProg) => copyFile(f, onProg)); };
+    if (IMP.running) { const bar = $('sProg'); bar.classList.add('on'); bar.firstChild.style.width = (IMP.p * 100) + '%'; $('sMsg').textContent = IMP.text || ''; }
+    showFile();
     return;
   }
   $('sCid').onchange = (e) => { S.clientId = e.target.value.trim(); LS.set('clientId', S.clientId); };
@@ -1208,21 +1102,35 @@ async function copyFile(f, onProg) {
   }
   return new Blob(chunks);
 }
-async function runImport(getBlob) {
-  const bar = $('sProg'), msg = $('sMsg');
-  const prog = (p, text) => { bar.classList.add('on'); bar.firstChild.style.width = (p * 100) + '%'; if (text) msg.textContent = text; };
+const IMP = { running: false, p: 0, text: '' };
+async function runImport(getBlob, opts) {
+  opts = opts || {};
+  if (IMP.running) return;
+  IMP.running = true; IMP.p = 0; IMP.text = '';
+  const prog = (p, text) => {
+    IMP.p = p; if (text) IMP.text = text;
+    const bar = $('sProg'), msg = $('sMsg');
+    if (bar) { bar.classList.add('on'); bar.firstChild.style.width = (p * 100) + '%'; }
+    if (text && msg) msg.textContent = text;
+  };
+  if (opts.quiet) toast('Neue Bibliothek auf der NAS, wird geladen …');
   try {
     prog(0, 'Starte …');
     const blob = await getBlob(prog);
     const lib = await importPack(blob, (p) => prog(0.5 + p * 0.5, `Speichere Cover … ${Math.round(p * 100)} %`));
-    await afterImport(lib);
+    await afterImport(lib, opts.quiet);
+    NAS.newer = null;
     prog(1, `Fertig: ${lib.albums.length} Alben ✓`);
     setTimeout(() => { if (stack.includes('settingsSheet')) renderSettings(); }, 1500);
   } catch (e) {
-    bar.classList.remove('on'); msg.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`;
-    if (e.auth || e.code === 'auth') msg.innerHTML += '<br>Bitte zuerst mit pCloud verbinden.';
-    if (e.code === 2009) msg.innerHTML += '<br>Datei nicht gefunden - Pfad prüfen.';
-  }
+    const bar = $('sProg'), msg = $('sMsg');
+    if (bar) bar.classList.remove('on');
+    if (msg) {
+      msg.innerHTML = `<span class="bad">${esc(e.message || e)}</span>`;
+      if ((e.auth || e.code === 'auth') && S.src !== 'nas') msg.innerHTML += '<br>Bitte zuerst mit pCloud verbinden.';
+      if (e.code === 2009) msg.innerHTML += '<br>Datei nicht gefunden - Pfad prüfen.';
+    } else toast(e.message || String(e));
+  } finally { IMP.running = false; }
 }
 $('btnMenu').onclick = () => { renderSettings(); openSheet('settingsSheet'); };
 $('welcomeSettings').onclick = () => { renderSettings(); openSheet('settingsSheet'); };
@@ -1300,7 +1208,8 @@ function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on
   try { ok = await loadFromDB(); } catch (e) { console.warn(e); }
   if (!ok && window.PW_AUTODEMO) loadDemo(); else applyFilters(true);
   if (fromLogin) { renderSettings(); openSheet('settingsSheet'); }
-  checkServerUpdate();
+  LS.del('srv'); LS.del('br');
+  checkNASUpdate();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
