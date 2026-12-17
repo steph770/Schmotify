@@ -265,7 +265,7 @@ code { background:var(--panel2); padding:1px 5px; border-radius:4px; font-size:1
 <script>
 'use strict';
 /* =========================================================
-   Schmotify - Albumcover-Player für die eigene Musik (MP3s direkt von der NAS, alternativ pCloud)
+   Schmotify - Albumcover-Player für die eigene Musik (Musikdateien direkt von der NAS, alternativ pCloud)
    ========================================================= */
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -737,7 +737,7 @@ async function trackURL(t) {
   return url;
 }
 
-/* ---------- NAS (MP3s und Bibliotheksdatei direkt vom Webserver der NAS) ---------- */
+/* ---------- NAS (Musikdateien und Bibliotheksdatei direkt vom Webserver der NAS) ---------- */
 // Der kleine nginx-Container auf der NAS liefert die App aus und unter /musik/ den Musikordner.
 // Zugriff nur mit Schlüssel (?k=...), der Schlüssel steht in der docker-compose.yml.
 const NAS_LIB = 'schmotify-bibliothek.pwb';

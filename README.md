@@ -6,7 +6,7 @@ Die Bibliothek (Tags und verkleinerte Cover) liest ein PC-Programm (`indexer.htm
 
 ## NAS (empfohlen)
 
-Ein kleiner nginx-Container auf der NAS liefert die App aus (von GitHub Pages durchgereicht) und unter `/musik/` die MP3s direkt aus dem Musikordner, nur lesend. Es läuft kein Musikserver mit, die NAS wird kaum belastet. Zugriff auf die Musik gibt es nur mit einem Schlüssel.
+Ein kleiner nginx-Container auf der NAS liefert die App aus (von GitHub Pages durchgereicht) und unter `/musik/` die Musikdateien direkt aus dem Musikordner, nur lesend. Es läuft kein Musikserver mit, die NAS wird kaum belastet. Zugriff auf die Musik gibt es nur mit einem Schlüssel.
 
 - zuhause: `http://<NAS>:4534`
 - unterwegs: `https://musik.<domain>` (Reverse-Proxy auf Port 4534)
@@ -22,7 +22,7 @@ Indexer erneut laufen lassen und die neue `.pwb` wieder in den Musikordner legen
 
 ### Hinweise
 - Die Pfade in der Bibliotheksdatei sind relativ zum gewählten Musikordner. Der Ordner auf der NAS muss gleich aufgebaut sein.
-- Die MP3s gehen in Originalqualität raus, es wird nichts umgerechnet.
+- Die Dateien gehen in Originalqualität raus, es wird nichts umgerechnet. FLAC braucht unterwegs etwa fünfmal so viel Datenvolumen wie MP3.
 - Der Schlüssel steht im Link jeder Musikdatei (`?k=…`), deshalb nur über https von außen zugreifen.
 
 ## pCloud-Variante: Einrichtung (einmalig)
@@ -43,7 +43,7 @@ Die App braucht eine eigene „Client-ID“, damit du dich mit dem offiziellen p
 ### 3. Bibliothek am PC einlesen
 1. Am PC in Chrome oder Edge `https://<github-name>.github.io/schmotify/indexer.html` öffnen.
 2. Den Musikordner über das pCloud-Laufwerk wählen (z. B. `P:\Musik`). Der Pfad in pCloud (`/Musik`) wird vorgeschlagen, bitte prüfen.
-3. Zuerst den **Probelauf** machen: Er zeigt nach den ersten 400 Titeln, ob Cover in den MP3s stecken oder als `folder.jpg` daneben liegen.
+3. Zuerst den **Probelauf** machen: Er zeigt nach den ersten 400 Titeln, ob Cover in den Musikdateien stecken oder als `folder.jpg` daneben liegen.
 4. Dann komplett einlesen. Bei ca. 500 GB über das pCloud-Laufwerk kann das eine bis mehrere Stunden dauern, weil von jeder Datei der Anfang geladen wird.
 5. Die Datei `schmotify-bibliothek.pwb` in den pCloud-Musikordner speichern.
 
@@ -74,7 +74,7 @@ Der Worker speichert nichts. Dein pCloud-Zugang wird bei jedem Abruf mitgeschick
 Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in den Musikordner legen. Mit der NAS als Quelle merkt die App das von selbst, bei pCloud unter Einstellungen neu laden.
 
 ## Grenzen
-- Nur MP3 (andere Formate zählt der Indexer, überspringt sie aber).
+- Formate: MP3, FLAC, M4A (AAC), OGG/Opus und WAV. WMA, Musepack (MPC), APE und Apple Lossless (ALAC) spielt Chrome am Handy nicht ab. Der Indexer zählt sie und überspringt sie. Tags aus JRiver-Begleitdateien (`*_JRSidecar.xml`) werden mitgelesen.
 - Kein Homescreen-Widget (geht mit Web-Apps nicht), Steuerung über Benachrichtigung und Sperrbildschirm.
 - Musik wird gestreamt, unterwegs fallen also mobile Daten an.
 

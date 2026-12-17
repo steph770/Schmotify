@@ -40,7 +40,7 @@
 <body>
 <main>
   <h1>Schmo<span>tify</span> · Bibliothek einlesen</h1>
-  <p class="sub">Läuft am PC in Chrome oder Edge. Liest Tags und Cover deiner MP3s und packt alles in eine Bibliotheksdatei für die Handy-App. Die Musik selbst bleibt, wo sie ist.</p>
+  <p class="sub">Läuft am PC in Chrome oder Edge. Liest Tags und Cover deiner Musikdateien (MP3, FLAC, M4A, OGG, WAV) und packt alles in eine Bibliotheksdatei für die Handy-App. Die Musik selbst bleibt, wo sie ist.</p>
 
   <div class="card">
     <h2><span class="step">1</span>Musikordner wählen</h2>
@@ -285,26 +285,306 @@ function mp3Duration(buf, start, fileSize) {
   return 0;
 }
 
+// ---------- Weitere Formate: FLAC, M4A (MP4), Ogg (Vorbis/Opus), WAV ----------
+const le32 = (b, o) => (b[o] | (b[o+1] << 8) | (b[o+2] << 16)) + b[o+3] * 16777216;
+const le16 = (b, o) => b[o] | (b[o+1] << 8);
+const str = (b, o, n) => latin1.decode(b.subarray(o, o + n));
+const MAX_META = 32 * 1048576;
+let readBytes = 0;
+async function readRange(file, a, b) {
+  const u = new Uint8Array(await file.slice(Math.max(0, a), Math.min(b, file.size)).arrayBuffer());
+  readBytes += u.length; return u;
+}
+const setPic = (res, pic) => { if (pic && pic.data && pic.data.length && (!res.pic || pic.score > res.pic.score)) res.pic = pic; };
+const picScore = (type) => type === 3 ? 3 : type === 0 ? 2 : 1;
+function sniffMime(img, mime) {
+  if (img[0] === 0x89 && img[1] === 0x50) return 'image/png';
+  if (img[0] === 0xFF && img[1] === 0xD8) return 'image/jpeg';
+  return mime && mime.includes('/') ? mime.replace('image/jpg', 'image/jpeg') : 'image/jpeg';
+}
+const hasTags = (t) => !!(t.title || t.album);
+
+// MP3: ID3v2 vorne, sonst ID3v1 am Ende
+async function readMP3(file) {
+  const head = await readRange(file, 0, 262144);
+  let id3 = parseID3v2(head), tags = {}, buf = head, audioStart = 0, v1 = false;
+  if (id3) {
+    audioStart = id3.tagSize;
+    if (!id3.complete && id3.tagSize <= 16 * 1048576) { buf = await readRange(file, 0, id3.tagSize + 4096); id3 = parseID3v2(buf); }
+    tags = id3.tags;
+  }
+  if (!hasTags(tags)) {
+    const t1 = parseID3v1(await readRange(file, file.size - 128, file.size));
+    if (t1) { tags = Object.assign(t1, tags); v1 = true; }
+  }
+  return { tags, pic: id3 && id3.pic, dur: mp3Duration(buf, audioStart, file.size), v1 };
+}
+
+// Vorbis-Kommentare (FLAC und Ogg): Einträge "SCHLÜSSEL=Wert"
+const VC_MAP = { TITLE: 'title', ALBUM: 'album', ALBUMARTIST: 'albumArtist', 'ALBUM ARTIST': 'albumArtist', ALBUM_ARTIST: 'albumArtist',
+  DATE: 'year', YEAR: 'year', ORIGINALDATE: 'origYear', ORIGINALYEAR: 'origYear', TRACKNUMBER: 'track', TRACK: 'track', DISCNUMBER: 'disc', DISC: 'disc', COMPILATION: 'compilation' };
+function parseVorbisComment(d, res) {
+  if (d.length < 8) return;
+  let p = 4 + le32(d, 0); if (p + 4 > d.length) return;
+  const n = le32(d, p); p += 4;
+  const genres = [], artists = [];
+  for (let i = 0; i < n && p + 4 <= d.length; i++) {
+    const len = le32(d, p); p += 4;
+    if (p + len > d.length) break;
+    const s = utf8.decode(d.subarray(p, p + len)); p += len;
+    const eq = s.indexOf('='); if (eq < 1) continue;
+    const k = s.slice(0, eq).toUpperCase(), v = s.slice(eq + 1).replace(/\u0000/g, '').trim();
+    if (!v) continue;
+    if (k === 'GENRE') genres.push(v);
+    else if (k === 'ARTIST') artists.push(v);
+    else if (k === 'METADATA_BLOCK_PICTURE') { try { setPic(res, parseFlacPicture(Uint8Array.from(atob(v), (c) => c.charCodeAt(0)))); } catch {} }
+    else if (VC_MAP[k] && !res.tags[VC_MAP[k]]) res.tags[VC_MAP[k]] = v;
+  }
+  if (genres.length) res.tags.genre = parseGenre(genres);
+  if (artists.length) { res.tags.artist = artists[0]; if (artists.length > 1) res.tags.artists = artists; }
+  if (res.tags.compilation) res.tags.compilation = /^(1|true|yes)$/i.test(res.tags.compilation) ? '1' : '0';
+}
+function parseFlacPicture(d) {
+  if (d.length < 32) return null;
+  const type = be32(d, 0); let p = 4;
+  const ml = be32(d, p); p += 4; const mime = str(d, p, ml).toLowerCase(); p += ml;
+  const dl = be32(d, p); p += 4 + dl + 16;
+  if (p + 4 > d.length) return null;
+  const len = be32(d, p); p += 4;
+  if (!len || p + len > d.length) return null;
+  const img = d.slice(p, p + len);
+  return { mime: sniffMime(img, mime), data: img, score: picScore(type) };
+}
+
+// FLAC: Metadatenblöcke am Dateianfang (STREAMINFO, VORBIS_COMMENT, PICTURE)
+async function readFLAC(file) {
+  let buf = await readRange(file, 0, 262144), p = 0;
+  const res = { tags: {}, pic: null, dur: 0 };
+  const need = async (end) => {
+    if (end <= buf.length) return true;
+    if (end > MAX_META || buf.length >= file.size) return false;
+    buf = await readRange(file, 0, Math.max(end, buf.length * 2));
+    return end <= buf.length;
+  };
+  const id3 = parseID3v2(buf); if (id3) p = id3.tagSize; // selten: ID3 vor dem FLAC-Kennzeichen
+  if (!(await need(p + 4)) || str(buf, p, 4) !== 'fLaC') throw new Error('keine gültige FLAC-Datei');
+  p += 4;
+  for (let n = 0; n < 128; n++) {
+    if (!(await need(p + 4))) break;
+    const last = buf[p] & 0x80, type = buf[p] & 0x7f, len = be24(buf, p + 1), s = p + 4, e = s + len;
+    if (type === 0 || type === 4 || type === 6) {
+      if (!(await need(e))) break;
+      const d = buf.subarray(s, e);
+      if (type === 0 && len >= 18) {
+        const sr = (d[10] << 12) | (d[11] << 4) | (d[12] >> 4), total = (d[13] & 0x0f) * 4294967296 + be32(d, 14);
+        res.dur = sr ? Math.round(total / sr) : 0;
+      } else if (type === 4) parseVorbisComment(d, res);
+      else if (type === 6) setPic(res, parseFlacPicture(d));
+    }
+    p = e;
+    if (last) break;
+  }
+  if (!hasTags(res.tags) && id3) { res.tags = Object.assign({}, id3.tags, res.tags); setPic(res, id3.pic); }
+  return res;
+}
+
+// M4A: Box-Struktur, Metadaten in moov/udta/meta/ilst (moov kann vorne oder hinten liegen)
+function* boxes(b, s, e) {
+  while (s + 8 <= e) {
+    let len = be32(b, s), hdr = 8;
+    const type = str(b, s + 4, 4);
+    if (len === 1) { if (s + 16 > e) return; len = be32(b, s + 8) * 4294967296 + be32(b, s + 12); hdr = 16; }
+    else if (len === 0) len = e - s;
+    if (len < hdr || s + len > e) return;
+    yield { type, s: s + hdr, e: s + len };
+    s += len;
+  }
+}
+const child = (b, s, e, type) => { for (const x of boxes(b, s, e)) if (x.type === type) return x; return null; };
+function trakCodec(b, s, e) {
+  const mdia = child(b, s, e, 'mdia'); if (!mdia) return '';
+  const hdlr = child(b, mdia.s, mdia.e, 'hdlr');
+  if (hdlr && str(b, hdlr.s + 8, 4) !== 'soun') return '';
+  const minf = child(b, mdia.s, mdia.e, 'minf'), stbl = minf && child(b, minf.s, minf.e, 'stbl'), stsd = stbl && child(b, stbl.s, stbl.e, 'stsd');
+  return stsd && stsd.s + 16 <= stsd.e ? str(b, stsd.s + 12, 4) : '';
+}
+const MP4_MAP = { '\u00a9nam': 'title', '\u00a9ART': 'artist', 'aART': 'albumArtist', '\u00a9alb': 'album', '\u00a9day': 'year' };
+function parseMP4Meta(b, s, e, res) {
+  const cs = str(b, s + 4, 4) === 'hdlr' ? s : s + 4; // meta mit oder ohne Versionsfeld
+  const ilst = child(b, cs, e, 'ilst'); if (!ilst) return;
+  for (const it of boxes(b, ilst.s, ilst.e)) {
+    let name = ''; const datas = [];
+    for (const c of boxes(b, it.s, it.e)) {
+      if (c.type === 'data' && c.e - c.s >= 8) datas.push({ t: be32(b, c.s) & 0xffffff, d: b.subarray(c.s + 8, c.e) });
+      else if (c.type === 'name' && c.e - c.s > 4) name = utf8.decode(b.subarray(c.s + 4, c.e));
+    }
+    if (!datas.length) continue;
+    const d0 = datas[0].d, text = () => utf8.decode(d0).replace(/\u0000/g, '').trim(), k = it.type;
+    if (MP4_MAP[k]) { if (!res.tags[MP4_MAP[k]]) res.tags[MP4_MAP[k]] = text(); }
+    else if (k === '\u00a9gen') res.tags.genre = parseGenre([text()]);
+    else if (k === 'gnre' && d0.length >= 2 && !res.tags.genre) { const g = GENRES[((d0[0] << 8) | d0[1]) - 1]; if (g) res.tags.genre = [g]; }
+    else if ((k === 'trkn' || k === 'disk') && d0.length >= 4) { const n = (d0[2] << 8) | d0[3]; if (n) res.tags[k === 'trkn' ? 'track' : 'disc'] = String(n); }
+    else if (k === 'cpil') { if (d0.length && d0[d0.length - 1]) res.tags.compilation = '1'; }
+    else if (k === 'covr') { const x = datas.find((x) => x.d.length); if (x) { const img = x.d.slice(); setPic(res, { mime: sniffMime(img, x.t === 14 ? 'image/png' : 'image/jpeg'), data: img, score: 3 }); } }
+    else if (k === '----' && name.toUpperCase().replace(/[\s_]/g, '') === 'ALBUMARTIST' && !res.tags.albumArtist) res.tags.albumArtist = text();
+  }
+}
+async function readMP4(file) {
+  let pos = 0, moov = null;
+  for (let n = 0; n < 2000 && pos + 8 <= file.size; n++) {
+    const h = await readRange(file, pos, pos + 16);
+    let len = be32(h, 0), hdr = 8;
+    const type = str(h, 4, 4);
+    if (len === 1) { len = be32(h, 8) * 4294967296 + be32(h, 12); hdr = 16; } else if (len === 0) len = file.size - pos;
+    if (len < 8) break;
+    if (type === 'moov') { if (len > MAX_META) throw new Error('Metadaten zu groß'); moov = await readRange(file, pos + hdr, pos + len); break; }
+    pos += len;
+  }
+  if (!moov) throw new Error('keine M4A-Metadaten gefunden');
+  const res = { tags: {}, pic: null, dur: 0, codec: '' };
+  for (const x of boxes(moov, 0, moov.length)) {
+    if (x.type === 'mvhd') {
+      if (moov[x.s] === 1) { const ts = be32(moov, x.s + 20); res.dur = ts ? Math.round((be32(moov, x.s + 24) * 4294967296 + be32(moov, x.s + 28)) / ts) : 0; }
+      else { const ts = be32(moov, x.s + 12); res.dur = ts ? Math.round(be32(moov, x.s + 16) / ts) : 0; }
+    } else if (x.type === 'trak' && !res.codec) res.codec = trakCodec(moov, x.s, x.e);
+    else if (x.type === 'udta') { for (const m of boxes(moov, x.s, x.e)) if (m.type === 'meta') parseMP4Meta(moov, m.s, m.e, res); }
+    else if (x.type === 'meta') parseMP4Meta(moov, x.s, x.e, res);
+  }
+  // Apple Lossless (ALAC) spielt Chrome am Handy nicht ab
+  if (res.codec === 'alac') res.skip = 'ALAC';
+  return res;
+}
+
+// Ogg (Vorbis, Opus): Kennungs- und Kommentarpaket am Anfang, Länge aus der letzten Seite
+async function readOgg(file) {
+  let buf = await readRange(file, 0, 262144);
+  const res = { tags: {}, pic: null, dur: 0 };
+  const need = async (end) => {
+    if (end <= buf.length) return true;
+    if (end > MAX_META || buf.length >= file.size) return false;
+    buf = await readRange(file, 0, Math.max(end, buf.length * 2));
+    return end <= buf.length;
+  };
+  const packets = []; let cur = [], cl = 0, p = 0, serial = null;
+  while (packets.length < 2) {
+    if (!(await need(p + 27))) break;
+    if (str(buf, p, 4) !== 'OggS') { if (p === 0) throw new Error('keine gültige Ogg-Datei'); break; }
+    const nseg = buf[p + 26], hl = 27 + nseg;
+    if (!(await need(p + hl))) break;
+    let body = 0; for (let i = 0; i < nseg; i++) body += buf[p + 27 + i];
+    if (!(await need(p + hl + body))) break;
+    const ser = le32(buf, p + 14);
+    if (serial === null) serial = ser;
+    if (ser === serial) {
+      let o = p + hl;
+      for (let i = 0; i < nseg && packets.length < 2; i++) {
+        const l = buf[p + 27 + i]; cur.push(buf.subarray(o, o + l)); cl += l; o += l;
+        if (l < 255) { const pk = new Uint8Array(cl); let q = 0; for (const c of cur) { pk.set(c, q); q += c.length; } packets.push(pk); cur = []; cl = 0; }
+      }
+    }
+    p += hl + body;
+  }
+  let rate = 0, pre = 0;
+  const id = packets[0], cm = packets[1];
+  if (id && id[0] === 1 && str(id, 1, 6) === 'vorbis') { rate = le32(id, 12); if (cm && cm[0] === 3) parseVorbisComment(cm.subarray(7), res); }
+  else if (id && str(id, 0, 8) === 'OpusHead') { rate = 48000; pre = le16(id, 10); if (cm && str(cm, 0, 8) === 'OpusTags') parseVorbisComment(cm.subarray(8), res); }
+  else if (id && id[0] === 0x7F && str(id, 1, 4) === 'FLAC') { if (id.length >= 30) rate = (id[27] << 12) | (id[28] << 4) | (id[29] >> 4); if (cm) parseVorbisComment(cm.subarray(4), res); }
+  if (rate) {
+    const t = await readRange(file, file.size - 65536, file.size);
+    for (let q = t.length - 27; q >= 0; q--) {
+      if (t[q] === 0x4F && t[q+1] === 0x67 && t[q+2] === 0x67 && t[q+3] === 0x53) {
+        const g = le32(t, q + 6) + le32(t, q + 10) * 4294967296;
+        if (g > pre) res.dur = Math.round((g - pre) / rate);
+        break;
+      }
+    }
+  }
+  return res;
+}
+
+// WAV: RIFF-Abschnitte (fmt, data, LIST/INFO, id3)
+const INFO_MAP = { INAM: 'title', IART: 'artist', IPRD: 'album', ICRD: 'year', ITRK: 'track', IPRT: 'track' };
+function decodeLoose(b) { try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return latin1.decode(b); } }
+async function readWAV(file) {
+  const res = { tags: {}, pic: null, dur: 0 };
+  const h = await readRange(file, 0, 12);
+  if (str(h, 0, 4) !== 'RIFF' || str(h, 8, 4) !== 'WAVE') throw new Error('keine gültige WAV-Datei');
+  let pos = 12, byteRate = 0, dataLen = 0, fmtTag = 0, dataStart = 0;
+  const info = {};
+  for (let n = 0; n < 500 && pos + 8 <= file.size; n++) {
+    const c = await readRange(file, pos, pos + 8);
+    const cid = str(c, 0, 4), len = le32(c, 4), s = pos + 8;
+    if (cid === 'fmt ') { const f = await readRange(file, s, s + Math.min(len, 64)); fmtTag = le16(f, 0); byteRate = le32(f, 8); }
+    else if (cid === 'data') { dataLen = Math.min(len, file.size - s); dataStart = s; }
+    else if ((cid === 'id3 ' || cid === 'ID3 ') && len <= MAX_META) {
+      const id3 = parseID3v2(await readRange(file, s, s + len));
+      if (id3) { Object.assign(res.tags, id3.tags); setPic(res, id3.pic); }
+    } else if (cid === 'LIST' && len <= 1048576) {
+      const l = await readRange(file, s, s + len);
+      if (str(l, 0, 4) === 'INFO') {
+        let q = 4;
+        while (q + 8 <= l.length) {
+          const k = str(l, q, 4), n2 = le32(l, q + 4), v = decodeLoose(l.subarray(q + 8, Math.min(l.length, q + 8 + n2))).replace(/\u0000.*$/s, '').trim();
+          if (v) { if (k === 'IGNR') info.genre = parseGenre([v]); else if (INFO_MAP[k]) info[INFO_MAP[k]] = v; }
+          q += 8 + n2 + (n2 & 1);
+        }
+      }
+    }
+    pos = s + len + (len & 1);
+  }
+  res.tags = Object.assign(info, res.tags);
+  if (fmtTag === 0x55 && dataLen) res.dur = mp3Duration(await readRange(file, dataStart, dataStart + 16384), 0, dataLen); // MP3 im WAV-Mantel
+  if (!res.dur && byteRate) res.dur = Math.round(dataLen / byteRate);
+  return res;
+}
+
+// JRiver legt bei Formaten ohne eigene Tags eine Begleitdatei an: "<Name>_<endung>_JRSidecar.xml"
+async function readSidecar(f) {
+  try {
+    const doc = new DOMParser().parseFromString(await f.text(), 'application/xml');
+    const t = {};
+    for (const el of doc.querySelectorAll('Field')) {
+      const n = el.getAttribute('Name'), v = (el.textContent || '').trim();
+      if (!v) continue;
+      if (n === 'Name') t.title = v; else if (n === 'Artist') t.artist = v; else if (n === 'Album') t.album = v;
+      else if (n === 'Album Artist') t.albumArtist = v; else if (n === 'Genre') t.genre = parseGenre([v]);
+      else if (n === 'Track #') t.track = v; else if (n === 'Disc #') t.disc = v;
+      else if (n === 'Date') { const x = parseFloat(v); if (x) t.year = String(x > 3000 ? new Date(Date.UTC(1899, 11, 30) + x * 86400000).getUTCFullYear() : Math.round(x)); }
+    }
+    return t;
+  } catch { return {}; }
+}
+const READERS = { mp3: readMP3, flac: readFLAC, m4a: readMP4, ogg: readOgg, oga: readOgg, opus: readOgg, wav: readWAV };
+
 // ---------- Datei-Auswahl ----------
 const $ = (id) => document.getElementById(id);
-let entries = null;     // [{rel, dir, getFile}]
+let entries = null;     // [{rel, dir, ext, getFile, sidecar}]
 let dirImages = null;   // Map dir -> [{name, getFile}]
+let sidecars = null;    // Map "pfad/name_endung_jrsidecar.xml" -> {getFile}
 let rootName = '';
-const AUDIO_RE = /\.mp3$/i, OTHER_AUDIO_RE = /\.(flac|m4a|aac|ogg|opus|wma|wav|ape|alac)$/i, IMG_RE = /\.(jpe?g|png|webp)$/i;
-let otherAudio = 0;
+// Formate, die Chrome am Handy abspielt. WMA, Musepack, APE und Co. werden nur gezählt.
+const AUDIO_RE = /\.(mp3|flac|m4a|ogg|oga|opus|wav)$/i, OTHER_AUDIO_RE = /\.(wma|mpc|mp\+|ape|wv|aiff?|alac|m4p|dsf|dff|tta)$/i, IMG_RE = /\.(jpe?g|png|webp)$/i, SIDECAR_RE = /_JRSidecar\.xml$/i;
+let otherAudio = null;  // Map endung -> anzahl
+
+function addFile(rel, dir, name, getFile) {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  if (AUDIO_RE.test(name)) entries.push({ rel, dir, ext, getFile });
+  else if (IMG_RE.test(name)) { if (!dirImages.has(dir)) dirImages.set(dir, []); dirImages.get(dir).push({ name, getFile }); }
+  else if (SIDECAR_RE.test(name)) sidecars.set((dir + name).toLowerCase(), { getFile });
+  else if (OTHER_AUDIO_RE.test(name)) otherAudio.set(ext, (otherAudio.get(ext) || 0) + 1);
+}
+function resetPick() { entries = []; dirImages = new Map(); sidecars = new Map(); otherAudio = new Map(); }
 
 async function walk(handle, prefix) {
   for await (const [name, h] of handle.entries()) {
     if (h.kind === 'directory') { await walk(h, prefix + name + '/'); continue; }
-    if (AUDIO_RE.test(name)) entries.push({ rel: prefix + name, dir: prefix, getFile: () => h.getFile() });
-    else if (IMG_RE.test(name)) { if (!dirImages.has(prefix)) dirImages.set(prefix, []); dirImages.get(prefix).push({ name, getFile: () => h.getFile() }); }
-    else if (OTHER_AUDIO_RE.test(name)) otherAudio++;
-    if ((entries.length & 511) === 0) $('picked').textContent = `${entries.length} MP3s gefunden …`;
+    addFile(prefix + name, prefix, name, () => h.getFile());
+    if ((entries.length & 511) === 0) $('picked').textContent = `${entries.length} Titel gefunden …`;
   }
 }
 
 $('pick').onclick = async () => {
-  entries = []; dirImages = new Map(); otherAudio = 0;
+  resetPick();
   if (window.showDirectoryPicker) {
     let h;
     try { h = await showDirectoryPicker({ id: 'plattenwand', mode: 'read' }); } catch { return; }
@@ -319,20 +599,27 @@ $('pick').onclick = async () => {
 $('dirInput').onchange = (e) => {
   const files = [...e.target.files];
   if (!files.length) return;
-  entries = []; dirImages = new Map(); otherAudio = 0;
+  resetPick();
   rootName = files[0].webkitRelativePath.split('/')[0];
   for (const f of files) {
     const rel = f.webkitRelativePath.split('/').slice(1).join('/');
     const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/') + 1) : '';
-    if (AUDIO_RE.test(f.name)) entries.push({ rel, dir, getFile: async () => f });
-    else if (IMG_RE.test(f.name)) { if (!dirImages.has(dir)) dirImages.set(dir, []); dirImages.get(dir).push({ name: f.name, getFile: async () => f }); }
-    else if (OTHER_AUDIO_RE.test(f.name)) otherAudio++;
+    addFile(rel, dir, f.name, async () => f);
   }
   afterPick();
 };
 function afterPick() {
   entries.sort((a, b) => a.rel.localeCompare(b.rel));
-  $('picked').textContent = `„${rootName}“: ${entries.length} MP3s` + (otherAudio ? `, ${otherAudio} andere Audiodateien (werden übersprungen)` : '');
+  const byExt = new Map();
+  for (const e of entries) {
+    byExt.set(e.ext, (byExt.get(e.ext) || 0) + 1);
+    const name = e.rel.slice(e.dir.length), dot = name.lastIndexOf('.');
+    e.sidecar = sidecars.get((e.dir + name.slice(0, dot) + '_' + e.ext + '_jrsidecar.xml').toLowerCase()) || null;
+  }
+  const nf = (n) => n.toLocaleString('de-AT');
+  const fmt = [...byExt].sort((a, b) => b[1] - a[1]).map(([x, n]) => `${nf(n)} ${x.toUpperCase()}`).join(', ');
+  const oth = [...otherAudio].sort((a, b) => b[1] - a[1]).map(([x, n]) => `${nf(n)} ${x.toUpperCase()}`).join(', ');
+  $('picked').textContent = `„${rootName}“: ${nf(entries.length)} Titel` + (fmt ? ` (${fmt})` : '') + (oth ? ` · übersprungen, weil das Handy sie nicht abspielt: ${oth}` : '');
   if (!$('basePath').value) $('basePath').value = '/' + rootName;
   $('start').disabled = !entries.length;
 }
@@ -368,7 +655,8 @@ $('start').onclick = async () => {
   const size = +$('coverSize').value, threads = +$('threads').value;
   const list = $('trial').checked ? entries.slice(0, 400) : entries;
   const albums = new Map();
-  const st = { files: 0, noTag: 0, v1: 0, embedded: 0, folder: 0, errors: 0, bytes: 0 };
+  const st = { files: 0, noTag: 0, v1: 0, embedded: 0, folder: 0, errors: 0, skipped: 0 };
+  readBytes = 0;
   const t0 = performance.now();
   let next = 0, lastUi = 0, previews = 0;
 
@@ -377,30 +665,18 @@ $('start').onclick = async () => {
     const pct = list.length ? st.files / list.length : 1;
     $('prog').style.width = (pct * 100).toFixed(1) + '%';
     const el = (now - t0) / 1000, eta = pct > 0.01 ? el / pct - el : 0;
-    $('status').textContent = `${st.files} / ${list.length} Titel · ${albums.size} Alben · ${(st.bytes / 1048576).toFixed(0)} MB gelesen` + (eta > 1 ? ` · noch ca. ${eta > 90 ? Math.round(eta / 60) + ' min' : Math.round(eta) + ' s'}` : '');
+    $('status').textContent = `${st.files} / ${list.length} Titel · ${albums.size} Alben · ${(readBytes / 1048576).toFixed(0)} MB gelesen` + (eta > 1 ? ` · noch ca. ${eta > 90 ? Math.round(eta / 60) + ' min' : Math.round(eta) + ' s'}` : '');
   };
 
   async function processOne(ent) {
     const file = await ent.getFile();
-    const head = new Uint8Array(await file.slice(0, 262144).arrayBuffer());
-    st.bytes += head.length;
-    let id3 = parseID3v2(head), tags = {}, buf = head, audioStart = 0;
-    if (id3) {
-      audioStart = id3.tagSize;
-      if (!id3.complete && id3.tagSize <= 16 * 1048576) {
-        buf = new Uint8Array(await file.slice(0, id3.tagSize + 4096).arrayBuffer());
-        st.bytes += buf.length;
-        id3 = parseID3v2(buf);
-      }
-      tags = id3.tags;
-    }
-    if (!tags.title && !tags.album) {
-      const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 128)).arrayBuffer());
-      const v1 = parseID3v1(tail);
-      if (v1) { tags = Object.assign(v1, tags); st.v1++; } else if (!id3) st.noTag++;
-    }
-    const dur = mp3Duration(buf, audioStart, file.size);
-    const fname = ent.rel.slice(ent.dir.length).replace(/\.mp3$/i, '');
+    const info = await (READERS[ent.ext] || readMP3)(file);
+    if (info.skip) { st.skipped++; log(`Übersprungen (${info.skip}, spielt am Handy nicht): ${ent.rel}`, 'bad'); return; }
+    let tags = info.tags || {};
+    if (ent.sidecar && !(tags.title && tags.album && tags.artist)) tags = Object.assign(await readSidecar(await ent.sidecar.getFile()), tags);
+    if (info.v1) st.v1++; else if (!hasTags(tags)) st.noTag++;
+    const dur = info.dur || 0;
+    const fname = ent.rel.slice(ent.dir.length).replace(/\.[^.]+$/, '');
     const dirName = ent.dir.replace(/\/$/, '').split('/').pop() || rootName;
     const albumName = tags.album || dirName;
     const key = norm(albumName) + '|' + (tags.albumArtist ? norm(tags.albumArtist) : ent.dir);
@@ -414,10 +690,10 @@ $('start').onclick = async () => {
     const y = /(\d{4})/.exec(tags.origYear || tags.year || ''); if (y) al.years.push(+y[1]);
     al.m = Math.max(al.m, file.lastModified || 0);
     al.tracks.push({ p: ent.rel, t: tags.title || fname, a: tags.artist || '', n: parseInt(tags.track) || 0, d: parseInt(tags.disc) || 0, s: dur });
-    if (!al.cover && id3 && id3.pic && !al.coverBusy) {
+    if (!al.cover && info.pic && !al.coverBusy) {
       al.coverBusy = true;
       try {
-        al.cover = await makeThumb(new Blob([id3.pic.data], { type: id3.pic.mime }), size);
+        al.cover = await makeThumb(new Blob([info.pic.data], { type: info.pic.mime }), size);
         al.coverSrc = 'embedded'; st.embedded++;
         if (previews++ < 60) addPreview(al.cover);
       } catch (e) { log(`Cover nicht lesbar: ${ent.rel}`, 'bad'); }
@@ -466,7 +742,7 @@ $('start').onclick = async () => {
     const years = al.years.sort((a, b) => a - b);
     // häufigstes Jahr, bei Gleichstand das früheste
     let year = 0, best = 0; const yc = new Map(); years.forEach(y => yc.set(y, (yc.get(y) || 0) + 1)); for (const [y, c] of yc) if (c > best || (c === best && y < year)) { year = y; best = c; }
-    al.tracks.sort((a, b) => (a.d - b.d) || (a.n - b.n) || a.p.localeCompare(b.p));
+    al.tracks.sort((a, b) => ((a.d || 1) - (b.d || 1)) || (a.n - b.n) || a.p.localeCompare(b.p));
     out.push({ id: 'a' + (i++), al: al.album, aa, y: year, g: [...al.genres.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]), ar: artists, m: al.m, tr: al.tracks, _cover: al.cover });
   }
   result = out;
@@ -477,9 +753,9 @@ $('start').onclick = async () => {
   $('stats').innerHTML = [
     [out.length, 'Alben'], [st.files, 'Titel'],
     [`${withCover} (${out.length ? Math.round(withCover / out.length * 100) : 0} %)`, 'Alben mit Cover'],
-    [st.embedded, 'Cover aus den MP3s'], [st.folder, 'Cover aus Bilddateien'],
+    [st.embedded, 'Cover aus den Musikdateien'], [st.folder, 'Cover aus Bilddateien'],
     [genres.size, 'Genres'], [noYear, 'Alben ohne Jahr'], [noGenre, 'Alben ohne Genre'],
-    [st.noTag + st.v1, 'Titel ohne ID3v2-Tags'], [st.errors, 'Fehler']
+    [st.noTag, 'Titel ohne Tags'], [st.skipped, 'übersprungen (ALAC)'], [st.errors, 'Fehler']
   ].map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
   $('status').textContent = (stopFlag ? 'Abgebrochen' : 'Fertig') + ` nach ${secs >= 90 ? Math.round(secs / 60) + ' min' : secs + ' s'}.` + ($('trial').checked ? ' (Probelauf)' : '');
   $('prog').style.width = '100%';
