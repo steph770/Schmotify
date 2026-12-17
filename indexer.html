@@ -687,7 +687,10 @@ $('start').onclick = async () => {
     const artistList = tags.artists || (tags.artist ? [tags.artist] : []);
     artistList.forEach(a => al.artists.set(a, (al.artists.get(a) || 0) + 1));
     (tags.genre || []).forEach(g => al.genres.set(g, (al.genres.get(g) || 0) + 1));
-    const y = /(\d{4})/.exec(tags.origYear || tags.year || ''); if (y) al.years.push(+y[1]);
+    const yv = String(tags.origYear || tags.year || '').trim();
+    // JRiver schreibt das Datum manchmal als Tageszahl seit 1899 (z. B. 42005 = 2015)
+    const y = /^\d{5}(\.\d+)?$/.test(yv) ? [0, new Date(Date.UTC(1899, 11, 30) + parseFloat(yv) * 864e5).getUTCFullYear()] : /(\d{4})/.exec(yv);
+    if (y) al.years.push(+y[1]);
     al.m = Math.max(al.m, file.lastModified || 0);
     al.tracks.push({ p: ent.rel, t: tags.title || fname, a: tags.artist || '', n: parseInt(tags.track) || 0, d: parseInt(tags.disc) || 0, s: dur });
     if (!al.cover && info.pic && !al.coverBusy) {

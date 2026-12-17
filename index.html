@@ -824,10 +824,19 @@ async function playIndex(i) {
   }
 }
 function prefetchNext() { const n = P.queue[P.i + 1]; if (n) trackURL(n.track).catch(() => {}); }
-function next() { if (P.i + 1 < P.queue.length) playIndex(P.i + 1); }
+// Nach dem letzten Titel geht es mit dem nächsten Album der aktuellen Auswahl (Raster mit Filter und Sortierung) weiter
+function nextAlbum() {
+  if (!P.cur || !st.view) return null;
+  const k = st.view.findIndex(a => a.id === P.cur.album.id);
+  return k >= 0 && k + 1 < st.view.length ? st.view[k + 1] : null;
+}
+function next() {
+  if (P.i + 1 < P.queue.length) return playIndex(P.i + 1);
+  const a = nextAlbum(); if (a) playAlbum(a, 0);
+}
 function prev() { if (audio.currentTime > 4 || P.i === 0) { audio.currentTime = 0; } else playIndex(P.i - 1); }
 function toggle() { if (!P.cur) return; if (audio.paused) audio.play().catch(() => {}); else audio.pause(); }
-audio.addEventListener('ended', () => { if (P.i + 1 < P.queue.length) next(); else { updatePlayIcons(); } });
+audio.addEventListener('ended', () => { if (P.i + 1 < P.queue.length || nextAlbum()) next(); else { updatePlayIcons(); } });
 audio.addEventListener('play', updatePlayIcons);
 audio.addEventListener('pause', updatePlayIcons);
 audio.addEventListener('error', async () => {
@@ -839,7 +848,7 @@ audio.addEventListener('error', async () => {
     catch { msg = 'NAS nicht erreichbar'; }
     if (P.retried === P.i) { toast(msg + ' - springe weiter'); P.retried = -1; setTimeout(next, 1200); return; }
     P.retried = P.i; toast(msg);
-    if (/^Nicht auf der NAS/.test(msg) && P.i + 1 < P.queue.length) { P.retried = -1; setTimeout(next, 1500); }
+    if (/^Nicht auf der NAS/.test(msg) && (P.i + 1 < P.queue.length || nextAlbum())) { P.retried = -1; setTimeout(next, 1500); }
     return;
   }
   if (S.relay && audio.src.startsWith(S.relay)) {
@@ -888,9 +897,11 @@ function updatePlayerUI() {
   }
 }
 function renderQueue() {
-  const up = P.queue.slice(P.i + 1, P.i + 41);
-  $('plQueue').innerHTML = up.length ? `<div class="sec-t">Als Nächstes</div>` + up.map((q, k) => `<div class="trk" data-k="${P.i + 1 + k}"><span class="no">${q.track.n || ''}</span><div class="tt"><b>${esc(q.track.t)}</b><span>${esc(q.track.a || q.album.aa)}</span></div><span class="du">${q.track.s ? fmtTime(q.track.s) : ''}</span></div>`).join('') : '';
-  $('plQueue').querySelectorAll('.trk').forEach(r => r.onclick = () => playIndex(+r.dataset.k));
+  const up = P.queue.slice(P.i + 1, P.i + 41), na = nextAlbum();
+  $('plQueue').innerHTML = (up.length ? `<div class="sec-t">Als Nächstes</div>` + up.map((q, k) => `<div class="trk" data-k="${P.i + 1 + k}"><span class="no">${q.track.n || ''}</span><div class="tt"><b>${esc(q.track.t)}</b><span>${esc(q.track.a || q.album.aa)}</span></div><span class="du">${q.track.s ? fmtTime(q.track.s) : ''}</span></div>`).join('') : '')
+    + (na ? `<div class="sec-t">Danach</div><div class="trk" data-next="1"><span class="no">▸</span><div class="tt"><b>${esc(na.al)}</b><span>${esc(na.aa)}${na.y ? ' · ' + na.y : ''}</span></div></div>` : '');
+  $('plQueue').querySelectorAll('.trk[data-k]').forEach(r => r.onclick = () => playIndex(+r.dataset.k));
+  $('plQueue').querySelectorAll('.trk[data-next]').forEach(r => r.onclick = () => { const a = nextAlbum(); if (a) playAlbum(a, 0); });
 }
 $('miniPlay').onclick = (e) => { e.stopPropagation(); toggle(); };
 $('miniNext').onclick = (e) => { e.stopPropagation(); next(); };
