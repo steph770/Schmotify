@@ -57,7 +57,7 @@ public class PlayerWidget extends AppWidgetProvider {
         v.setColorStateList(android.R.id.background, "setBackgroundTintList", ColorStateList.valueOf(Covers.tone(cover)));
         v.setOnClickPendingIntent(android.R.id.background, open);
         v.setOnClickPendingIntent(R.id.cover, open);
-        if (cover != null) v.setImageViewBitmap(R.id.cover, cover); else v.setImageViewResource(R.id.cover, R.drawable.ic_launcher_bild);
+        if (cover != null) v.setImageViewBitmap(R.id.cover, cover); else v.setImageViewResource(R.id.cover, R.drawable.cover_leer);
         if (!small) {
             v.setTextViewText(R.id.title, has ? title : "Schmotify");
             v.setTextViewText(R.id.artist, has ? artist : "Album auswählen");

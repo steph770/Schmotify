@@ -29,6 +29,27 @@ def build():
     open(os.path.join(MUSIK, LIB), 'wb').write(b'PWB1' + struct.pack('<I', len(j)) + j + blob)
 
 os.makedirs(D, exist_ok=True)
+def gross(n=4000):
+    """Bibliothek in echter Größe: n Alben mit je 12 Titeln und rund 30 KB Cover (die Titel zeigen auf vorhandene Dateien)."""
+    import io, random
+    from PIL import Image
+    files = [os.path.relpath(os.path.join(r, f), MUSIK) for r, _, fs in os.walk(MUSIK) for f in fs if f.endswith('.mp3')]
+    covers = []
+    for k in range(24):
+        im = Image.effect_noise((400, 400), 60).convert('RGB').resize((60, 60)).resize((400, 400)); im = Image.blend(im, Image.new('RGB', im.size, (random.randrange(256), random.randrange(256), random.randrange(256))), 0.6)
+        o = io.BytesIO(); im.save(o, 'JPEG', quality=93); covers.append(o.getvalue() + b'\0' * max(0, 30000 - o.tell()))
+    albums, o = [], 0
+    for i in range(n):
+        c = covers[i % 24]; aa = f'Artist {i // 4:04d}'
+        tr = [{'p': files[(i + t) % len(files)] if i < 3 else f'{aa}/Album {i}/{t + 1:02d} Titel.mp3', 't': f'Großes Lied {t + 1}', 'a': aa, 'n': t + 1, 'd': 0, 's': 240} for t in range(12)]
+        albums.append({'id': f'a{i}', 'al': f'Album {i:04d}', 'aa': aa, 'y': 1960 + i % 65, 'g': [f'Genre {i % 30}'], 'ar': [aa], 'm': 1.7e12 + i, 'tr': tr, 'c': {'o': o, 'l': len(c), 't': 'image/jpeg'}}); o += len(c)
+    j = json.dumps({'v': 1, 'created': int(time.time() * 1000), 'basePath': '/', 'coverSize': 400, 'albums': albums}).encode()
+    t = os.path.join(MUSIK, 'neu.tmp')
+    with open(t, 'wb') as f:
+        f.write(b'PWB1' + struct.pack('<I', len(j)) + j)
+        for i in range(n): f.write(covers[i % 24])
+    os.replace(t, os.path.join(MUSIK, LIB))
+
 log = open(os.path.join(D, 'log.txt'), 'a', buffering=1)
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -73,5 +94,6 @@ if __name__ == '__main__':
     print('bereit', flush=True)
     # Steuerung über Dateien: <Ordner>/zuhause.aus schaltet den Zugang ab
     while True:
+        if os.path.exists(os.path.join(D, 'gross')): os.remove(os.path.join(D, 'gross')); gross(); [setattr(s, 'bremse', 0) for s in srv.values()]; open(os.path.join(D, 'gross.fertig'), 'w').close()
         for ort, s in srv.items(): s.aus = os.path.exists(os.path.join(D, ort + '.aus'))
         time.sleep(0.2)

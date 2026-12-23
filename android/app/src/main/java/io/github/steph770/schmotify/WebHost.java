@@ -71,6 +71,7 @@ final class WebHost {
         if (code >= 300 && code < 400) { c.disconnect(); return status(502, "Umleitung"); }
         Map<String, String> out = new HashMap<>();
         for (String k : new String[]{"Content-Length", "Last-Modified", "Content-Range", "Accept-Ranges"}) if (c.getHeaderField(k) != null) out.put(k, c.getHeaderField(k));
+        out.put("X-Size", String.valueOf(c.getContentLengthLong())); // Content-Length überschreibt WebView bei HEAD
         out.put("Cache-Control", "no-store");
         InputStream in = head ? new ByteArrayInputStream(new byte[0]) : code >= 400 ? c.getErrorStream() : c.getInputStream();
         if (in == null) in = new ByteArrayInputStream(new byte[0]);

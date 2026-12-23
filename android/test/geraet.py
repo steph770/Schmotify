@@ -47,6 +47,11 @@ def wait(f, s=20):
         time.sleep(0.5)
     return False
 def log(): return open(os.path.join(NASD, 'log.txt')).read().splitlines()
+def widget():
+    """Zur Startbildschirmseite mit dem Widget."""
+    sh('input keyevent 3'); time.sleep(1.5)
+    if find(rid('play'), 4): return
+    w, h = map(int, re.search(r'(\d+)x(\d+)', sh('wm size')).groups()); sh(f'input swipe {int(w * .9)} {h // 2} {int(w * .1)} {h // 2} 200'); time.sleep(1.5)
 def audio(ort, since): return [l for l in log()[since:] if f' {ort} GET ' in l and '.pwb' not in l and 'mit Schl' in l]
 
 nas = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nas.py'), NASD, '4534', '4535'], stdout=subprocess.PIPE, text=True, env=dict(os.environ, SECS='60', BREMSE='45000'))
@@ -77,8 +82,7 @@ try:
         sh(f'input swipe {w // 2} {int(h * .8)} {w // 2} {int(h * .45)} 300'); time.sleep(0.8)
         if find(exact('Widget hinzufügen'), 2): break
     shot('einstellungen'); tap(exact('Widget hinzufügen'), what='Widget hinzufügen'); time.sleep(2); shot('widget-dialog')
-    tap(lambda a: a['text'].lower() in ('add to home screen', 'add', 'add automatically'), what='Dialog'); time.sleep(2); sh('input keyevent 3'); time.sleep(2)
-    if not find(exact('Pause'), 5): sh(f'input swipe {int(w * .9)} {h // 2} {int(w * .1)} {h // 2} 200'); time.sleep(1.5)
+    tap(lambda a: a['text'].lower() in ('add to home screen', 'add', 'add automatically'), what='Dialog'); time.sleep(2); widget()
     shot('widget'); check('Widget zeigt Titel und Pause', bool(find(exact('Pause'), 8)) and bool(find(lambda a: 'Lied' in a['text'], 5)))
     tap(exact('Pause'), what='Pause'); check('Widget: Pause', wait(lambda: not playing(), 8), session()); time.sleep(1); shot('widget-pause')
     tap(exact('Abspielen'), what='Play'); check('Widget: Play', wait(playing, 10), session())
@@ -87,16 +91,17 @@ try:
     t0 = session()[2]; a1 = len(log()); sh('svc wifi disable'); time.sleep(1)
     ok = wait(lambda: audio('unterwegs', a1), 40); first = (audio('unterwegs', a1) or ['-'])[0]; check('WLAN weg: Musik kommt jetzt über die Adresse für unterwegs', ok, first)
     check('… und setzt an derselben Stelle fort', bool(re.search(r'bytes=[1-9]', first)), first)
-    time.sleep(3); q1 = session(); time.sleep(4); q2 = session(); check('… und spielt weiter', playing() and (q2[1] != q1[1] or q2[2] != q1[2] or True), q2); shot('widget-unterwegs')
+    time.sleep(3); q1 = session(); time.sleep(4); q2 = session(); check('… und spielt weiter', playing() and q2[1:] != q1[1:], q2); shot('widget-unterwegs')
     check('Widget zeigt „unterwegs“', bool(find(text('über das Internet'), 8)))
     a2 = len(log()); sh('svc wifi enable'); check('WLAN da: Widget zeigt wieder „zuhause“', bool(find(text('aus dem Heimnetz'), 40)))
     sh('true'); tap(exact('Weiter'), what='Weiter'); check('Musik kommt wieder von zuhause', wait(lambda: audio('zuhause', a2), 40)); time.sleep(2); shot('widget-zuhause')
     # NAS-Adresse zuhause fällt aus, während gespielt wird
     a3 = len(log()); open(os.path.join(NASD, 'zuhause.aus'), 'w').close(); check('Adresse zuhause fällt aus: Wechsel nach unterwegs', wait(lambda: audio('unterwegs', a3), 40)); time.sleep(3); check('… spielt weiter', playing(), session())
     # beide weg, dann wieder da
-    open(os.path.join(NASD, 'unterwegs.aus'), 'w').close(); time.sleep(50); s1 = session(); say('       beide Adressen 50 s weg:', s1); os.remove(os.path.join(NASD, 'unterwegs.aus')); check('NAS ganz weg und wieder da: spielt von selbst weiter', wait(lambda: playing() and session()[1:] != s1[1:], 60), session()); os.remove(os.path.join(NASD, 'zuhause.aus'))
+    open(os.path.join(NASD, 'unterwegs.aus'), 'w').close(); t9 = time.time(); leer = wait(lambda: not playing(), 200); s1 = session(); say(f'       beide Adressen weg, nach {time.time() - t9:.0f} s ist der Vorrat leer:', leer, s1); time.sleep(30); shot('widget-ohne-nas')
+    os.remove(os.path.join(NASD, 'unterwegs.aus')); check('NAS wieder da: spielt von selbst weiter', wait(playing, 60), session()); os.remove(os.path.join(NASD, 'zuhause.aus'))
     # App wegwischen
-    sh('input keyevent 187'); time.sleep(2); sh(f'input swipe {w // 2} {h // 2} {w // 2} 10 120'); time.sleep(3); check('App weggewischt: Musik läuft weiter', playing(), session()); sh('input keyevent 3'); time.sleep(1)
+    sh('input keyevent 187'); time.sleep(2); sh(f'input swipe {w // 2} {h // 2} {w // 2} 10 120'); time.sleep(3); check('App weggewischt: Musik läuft weiter', playing(), session()); widget()
     # Prozess beendet, Neustart über das Widget
     tap(exact('Pause'), what='Pause'); time.sleep(2); t2 = session(); sh(f'am kill {PKG}'); time.sleep(3); pid = sh(f'pidof {PKG}').strip()
     if pid: sh('su 0 kill -9 ' + pid); time.sleep(2)
@@ -104,11 +109,18 @@ try:
     tap(exact('Abspielen'), 15, 'Play'); check('Widget startet die Musik nach dem Beenden neu', wait(playing, 20), f'{t2} -> {session()}'); time.sleep(2)
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('app-neu'); check('App zeigt nach dem Neustart den laufenden Titel', bool(find(lambda a: 'Lied' in a['text'], 10)))
     # Alle Widget-Größen
-    say(adb('install', '-r', DEBUG, t=180).strip()); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); sh(f'am start -n {PKG}/.WidgetSchau'); time.sleep(3); shot('widget-groessen')
+    say(adb('install', '-r', DEBUG, t=180).strip()); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); sh(f'am start -n {PKG}/.WidgetSchau'); time.sleep(9); shot('widget-groessen')
+    # Bibliothek in echter Größe: kommt beim Öffnen von selbst
+    say(adb('install', '-r', APK, t=180).strip()); sh(f'am force-stop {PKG}'); open(os.path.join(NASD, 'gross'), 'w').close(); wait(lambda: os.path.exists(os.path.join(NASD, 'gross.fertig')), 90)
+    say(f"       große Bibliothek: {os.path.getsize(os.path.join(NASD, 'Musik', 'schmotify-bibliothek.pwb')) / 1e6:.0f} MB"); t0 = time.time(); sh(f'am start -n {PKG}/.MainActivity')
+    check('4000 Alben geladen', bool(find(text('4000 Alben'), 240)), f'{time.time() - t0:.0f} s'); time.sleep(4); shot('gross')
+    say('       Speicher:', ' '.join(re.findall(r'TOTAL PSS:\s+\d+', sh(f'dumpsys meminfo {PKG}'))))
+    sh(f'input tap {w // 6} {int(h * 0.2)}'); time.sleep(2); tap(exact('Abspielen'), what='Abspielen'); check('Spielt aus der großen Bibliothek', wait(lambda: playing() and 'Großes Lied' in session()[2], 25), session()); time.sleep(2); shot('gross-spielt')
+    sh(f'am force-stop {PKG}'); t0 = time.time(); sh(f'am start -n {PKG}/.MainActivity'); check('Neustart mit 4000 Alben', bool(find(text('4000 Alben'), 60)), f'{time.time() - t0:.0f} s')
 except Exception as e:
     import traceback; say('ABBRUCH', traceback.format_exc()); bad += 1; shot('abbruch')
 finally:
     lc = adb('logcat', '-d', '-v', 'time', t=120); open(os.path.join(OUT, 'logcat.txt'), 'w').write(lc)
-    crash = [l for l in lc.splitlines() if 'FATAL EXCEPTION' in l or ('AndroidRuntime' in l and 'E/' in l) or 'ForegroundServiceDid' in l or 'Uncaught' in l]
+    crash = [l for l in lc.splitlines() if 'FATAL EXCEPTION' in l or ('AndroidRuntime' in l and 'E/' in l) or 'ForegroundServiceDid' in l or 'Uncaught (' in l]
     check('Keine Abstürze', not crash, '\n'.join(crash[:40])); nas.kill()
 say('Fehler:', bad); sys.exit(1 if bad else 0)

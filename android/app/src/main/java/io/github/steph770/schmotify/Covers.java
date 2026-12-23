@@ -52,6 +52,7 @@ final class Covers {
         int s = Math.min(b.getWidth(), b.getHeight());
         b = Bitmap.createBitmap(b, (b.getWidth() - s) / 2, (b.getHeight() - s) / 2, s, s);
         if (s > 640) b = Bitmap.createScaledBitmap(b, 640, 640, true);
+        b.setDensity(96); // gilt damit als groß genug, das Layout verkleinert es auf den vorhandenen Platz
         cachedKey = key; cached = b;
         return b;
     }

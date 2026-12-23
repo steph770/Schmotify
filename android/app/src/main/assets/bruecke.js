@@ -192,6 +192,11 @@ function packBlob(size) {
   };
   return { size, slice: (a, b) => ({ arrayBuffer: async () => (await read(a, b)).buffer, text: async () => new TextDecoder().decode(await read(a, b)) }) };
 }
+nasHead = async (key) => {
+  const r = await fetch(nasURL(NAS_LIB, key), { method: 'HEAD', cache: 'no-store' });
+  if (r.status === 504) throw new Error('NAS nicht erreichbar');
+  return { status: r.status, size: +r.headers.get('X-Size') || 0, mod: Date.parse(r.headers.get('Last-Modified') || '') || 0 };
+};
 downloadPackFromNAS = async (onProg) => {
   const h = await nasHead();
   if (h.status !== 200) throw Object.assign(new Error(nasStatusText(h)), { code: h.status === 403 ? 'auth' : '' });
@@ -215,11 +220,16 @@ runImport = async (get, opts) => {
 };
 // Neue Bibliothek: zuhause von selbst laden, unterwegs bleibt es beim Hinweis (Datenvolumen)
 const webCheck = checkNASUpdate;
+let checkedAt = 0;
 checkNASUpdate = async () => {
+  checkedAt = Date.now();
   await webCheck();
   if (!st.lib && !IMP.running) { showImport(); $('apMsg').textContent = 'Die NAS antwortet gerade nicht oder die Bibliothek fehlt dort. Prüfe die Verbindung und versuche es noch einmal.'; }
   if (NAS.newer && !IMP.running && st.lib && N.where === 'home') runImport(downloadPackFromNAS, { quiet: true });
 };
+
+// Die App bleibt oft tagelang offen, deshalb beim Zurückkommen ab und zu wieder nachsehen
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - checkedAt > 3 * 3600e3) checkNASUpdate(); });
 
 /* ---------- Kleine Anpassungen der Oberfläche ---------- */
 S.src = 'nas';
