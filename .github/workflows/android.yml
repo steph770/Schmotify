@@ -5,7 +5,9 @@ on:
     paths: ['android/**', 'index.html', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
 jobs:
   bauen:
     runs-on: ubuntu-latest
@@ -24,6 +26,9 @@ jobs:
           cp android/app/build/outputs/apk/debug/*.apk aus/Schmotify-test.apk
       - uses: actions/upload-artifact@v4
         with: { name: Schmotify-APK, path: aus/ }
+      # Zweig "android-apk" enthält immer nur die letzte fertige APK
+      - name: APK ablegen
+        run: bash android/test/ablegen.sh android-apk aus/Schmotify.apk
 
   testen:
     needs: bauen
@@ -49,3 +54,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: Pruefung, path: 'pruefung/*.*' }
+      - if: always()
+        run: bash android/test/ablegen.sh android-pruefung pruefung/*.*
