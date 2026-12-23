@@ -157,6 +157,56 @@ public class PlaybackService extends MediaSessionService {
         player.play();
     }
 
+    /** Playlist beginnen, ohne loszuspielen. */
+    void load(String json, long seq) {
+        this.seq = seq;
+        try { queue = Queue.parse(json); } catch (JSONException e) { Log.e(TAG, "Warteschlange", e); return; }
+        queue.save(this);
+        clearTrouble();
+        player.pause();
+        player.setMediaItems(items(queue.items, 0), 0, 0);
+        player.prepare();
+    }
+
+    /** Titel an dieser Stelle einfügen, was schon läuft, spielt ungestört weiter. */
+    void insert(long qid, int at, String json) {
+        if (qid != queue.id || at > player.getMediaItemCount()) return;
+        try {
+            JSONArray add = new JSONArray(json), all = new JSONArray();
+            for (int i = 0; i < at; i++) all.put(queue.items.get(i));
+            for (int i = 0; i < add.length(); i++) all.put(add.get(i));
+            for (int i = at; i < queue.items.length(); i++) all.put(queue.items.get(i));
+            boolean ended = player.getPlaybackState() == Player.STATE_ENDED;
+            queue.items = all;
+            queue.save(this);
+            player.addMediaItems(at, items(add, at));
+            if (ended) { player.pause(); player.seekTo(at, 0); } // war alles gespielt, steht der neue Titel bereit
+            push(null);
+        } catch (JSONException e) { Log.e(TAG, "Warteschlange", e); }
+    }
+
+    /** Playlist leeren. Läuft gerade etwas, bleibt nur dieser Titel übrig. */
+    void clear(long seq) {
+        this.seq = seq;
+        int cur = player.getCurrentMediaItemIndex();
+        if (showsPlaying() && cur < queue.items.length()) {
+            JSONArray one = new JSONArray();
+            one.put(queue.items.opt(cur));
+            queue.items = one;
+            player.removeMediaItems(cur + 1, player.getMediaItemCount());
+            player.removeMediaItems(0, cur);
+        } else {
+            queue.items = new JSONArray();
+            clearTrouble();
+            player.stop();
+            player.clearMediaItems();
+        }
+        queue.save(this);
+        savePosition();
+        PlayerWidget.save(this, player.getCurrentMediaItem(), showsPlaying(), nas.shown());
+        push(null);
+    }
+
     void jump(int index, long seq) {
         this.seq = seq;
         if (index < 0 || index >= player.getMediaItemCount()) return;
@@ -235,7 +285,7 @@ public class PlaybackService extends MediaSessionService {
     void push(@Nullable String error) { if (ui != null) ui.accept(state(error)); }
 
     private void savePosition() {
-        if (player.getMediaItemCount() > 0) prefs().edit().putInt("idx", player.getCurrentMediaItemIndex()).putLong("pos", Math.max(0, player.getCurrentPosition())).apply();
+        if (player.getMediaItemCount() == 0) prefs().edit().putInt("idx", 0).putLong("pos", 0).apply(); else prefs().edit().putInt("idx", player.getCurrentMediaItemIndex()).putLong("pos", Math.max(0, player.getCurrentPosition())).apply();
     }
 
     private final Runnable ticker = new Runnable() {

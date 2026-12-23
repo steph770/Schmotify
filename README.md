@@ -85,3 +85,12 @@ Nach neuen Alben den Indexer erneut laufen lassen und die neue `.pwb` in den Mus
 - `nas/` - Webserver-Container für die NAS (Compose-Datei und nginx-Vorlage)
 - `sw.js`, `manifest.webmanifest`, `icon-*.png` - Installation als App und Offline-Start
 - `manifest-mobil.webmanifest`, `icon-mobil-*.png` - Symbol mit Globus für den Zugang von unterwegs (https)
+
+## Android-App
+
+Im Ordner `android/` liegt eine kleine Android-App, die diese Web-App einpackt und das Abspielen übernimmt. Sie bringt ein Player-Widget (5 x 1 Kacheln, in der Größe veränderbar), spielt auch bei weggewischter Oberfläche weiter und wählt die Adresse der NAS von selbst: im Heimnetz die eine, unterwegs die andere, auch mitten im Lied. Dazu kommt eine einfache Playlist, an die sich Songs und Alben anhängen lassen.
+
+- **Bauen:** GitHub Actions (`.github/workflows/android.yml`) baut bei jeder Änderung die APK und prüft sie auf einem Emulator. Die letzte APK liegt im Zweig `android-apk`.
+- **Einrichten:** APK installieren, Adresse zuhause (`http://<NAS>:4534`), Adresse unterwegs (`https://musik.<domain>`) und Schlüssel eintragen. Die Angaben bleiben am Handy.
+- **Oberfläche:** `index.html` ist in der APK enthalten. Eine neuere Fassung von GitHub Pages holt die App im Hintergrund, sie gilt ab dem nächsten Start. `bruecke.js` verbindet die Web-App mit dem Android-Player und wird vor der Zeile `(async function init() {` eingesetzt, diese Zeile muss also bleiben.
+- **Signatur:** Der Schlüssel `android/app/schmotify.keystore` liegt offen im Repo, damit sich jede neue APK über die alte installieren lässt. Installiere deshalb nur APKs aus diesem Repo.

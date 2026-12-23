@@ -17,10 +17,10 @@ import androidx.media3.common.MediaItem;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Player-Widget. Android sucht sich je nach Größe das passende der fünf Layouts aus. */
+/** Player-Widget. Android sucht sich je nach Größe das passende der sechs Layouts aus. */
 public class PlayerWidget extends AppWidgetProvider {
-    private static final int[] ALL = {R.layout.widget_small, R.layout.widget_bar, R.layout.widget_square, R.layout.widget_mid, R.layout.widget_big};
-    private static final SizeF[] SIZES = {new SizeF(90, 40), new SizeF(220, 40), new SizeF(90, 110), new SizeF(240, 120), new SizeF(230, 240)};
+    private static final int[] ALL = {R.layout.widget_small, R.layout.widget_bar, R.layout.widget_square, R.layout.widget_mid, R.layout.widget_big, R.layout.widget_leiste};
+    private static final SizeF[] SIZES = {new SizeF(90, 40), new SizeF(220, 40), new SizeF(90, 110), new SizeF(240, 120), new SizeF(230, 240), new SizeF(300, 40)};
 
     @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { m.updateAppWidget(ids, build(c)); }
 
@@ -49,7 +49,7 @@ public class PlayerWidget extends AppWidgetProvider {
         String title = p.getString("w_title", ""), artist = p.getString("w_artist", ""), album = p.getString("w_album", ""), where = p.getString("w_where", "NONE");
         boolean has = !title.isEmpty(), playing = has && PlaybackService.running != null && p.getBoolean("w_play", false);
         int lay = ALL[i];
-        boolean small = lay == R.layout.widget_small, square = lay == R.layout.widget_square, bar = lay == R.layout.widget_bar;
+        boolean small = lay == R.layout.widget_small, square = lay == R.layout.widget_square, bar = lay == R.layout.widget_bar, wide = lay == R.layout.widget_leiste;
         Bitmap cover = Covers.load(c, p.getString("w_ck", ""));
         PendingIntent open = PendingIntent.getActivity(c, 1, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
@@ -60,13 +60,15 @@ public class PlayerWidget extends AppWidgetProvider {
         if (cover != null) v.setImageViewBitmap(R.id.cover, cover); else v.setImageViewResource(R.id.cover, R.drawable.cover_leer);
         if (!small) {
             v.setTextViewText(R.id.title, has ? title : "Schmotify");
-            v.setTextViewText(R.id.artist, has ? artist : "Album auswählen");
+            v.setTextViewText(R.id.artist, !has ? "Album auswählen" : wide && !album.isEmpty() ? artist + " · " + album : artist);
         }
         if (!small && !square && !bar) {
-            v.setTextViewText(R.id.album, album);
-            v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!wide) {
+                v.setTextViewText(R.id.album, album);
+                v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
+            }
             boolean known = !where.equals("NONE"), home = where.equals("HOME");
-            v.setViewVisibility(R.id.where, known ? View.VISIBLE : View.INVISIBLE);
+            v.setViewVisibility(R.id.where, known ? View.VISIBLE : wide ? View.GONE : View.INVISIBLE);
             v.setImageViewResource(R.id.where, home ? R.drawable.ic_home : R.drawable.ic_web);
             v.setContentDescription(R.id.where, home ? "Musik kommt aus dem Heimnetz" : "Musik kommt über das Internet");
         }

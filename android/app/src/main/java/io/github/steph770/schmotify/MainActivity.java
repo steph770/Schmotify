@@ -106,7 +106,7 @@ public class MainActivity extends ComponentActivity {
         });
         PlaybackService.ui = json -> { if (web != null) web.evaluateJavascript("window.__schmo&&__schmo(" + json + ")", null); };
         pool.execute(() -> host.refreshPage());
-        if (!Config.ready(this)) startActivity(new Intent(this, SetupActivity.class));
+        if (b == null && !Config.ready(this)) setup(); // b != null: Android baut die Seite nur neu auf
     }
 
     @Override protected void onStart() {
@@ -135,6 +135,8 @@ public class MainActivity extends ComponentActivity {
         super.onDestroy();
     }
 
+    private void setup() { startActivity(new Intent(this, SetupActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)); }
+
     private void service(Consumer<PlaybackService> job) {
         main.post(() -> { if (PlaybackService.running != null) job.accept(PlaybackService.running); else pending.add(job); });
     }
@@ -157,6 +159,9 @@ public class MainActivity extends ComponentActivity {
     /** Was die Oberfläche in der App aufrufen darf (window.SchmotifyApp). */
     private final class Bridge {
         @JavascriptInterface public void play(String json, int index, double seq) { service(p -> p.play(json, index, (long) seq)); }
+        @JavascriptInterface public void load(String json, double seq) { service(p -> p.load(json, (long) seq)); }
+        @JavascriptInterface public void insert(double qid, int at, String json) { service(p -> p.insert((long) qid, at, json)); }
+        @JavascriptInterface public void clear(double seq) { service(p -> p.clear((long) seq)); }
         @JavascriptInterface public void jump(int index, double seq) { service(p -> p.jump(index, (long) seq)); }
         @JavascriptInterface public void resume() { service(PlaybackService::resume); }
         @JavascriptInterface public void pause() { service(PlaybackService::pause); }
@@ -192,7 +197,7 @@ public class MainActivity extends ComponentActivity {
             try { return new JSONObject().put("home", Config.home(MainActivity.this)).put("web", Config.web(MainActivity.this)).toString(); } catch (JSONException e) { return "{}"; }
         }
         @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
-        @JavascriptInterface public void openSetup() { main.post(() -> startActivity(new Intent(MainActivity.this, SetupActivity.class))); }
+        @JavascriptInterface public void openSetup() { main.post(MainActivity.this::setup); }
         @JavascriptInterface public boolean addWidget() {
             AppWidgetManager m = AppWidgetManager.getInstance(MainActivity.this);
             if (!m.isRequestPinAppWidgetSupported()) return false;

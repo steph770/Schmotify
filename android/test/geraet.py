@@ -72,7 +72,10 @@ try:
     w, h = map(int, re.search(r'(\d+)x(\d+)', sh('wm size')).groups())
     a0 = len(log()); sh(f'input tap {w // 6} {int(h * 0.2)}'); time.sleep(1.5); shot('album')
     tap(exact('Abspielen'), what='Abspielen'); check('Spielt', wait(playing), session()); check('Musik kommt von zuhause', wait(lambda: audio('zuhause', a0), 10) and not audio('unterwegs', a0)); time.sleep(2); shot('spielt')
-    sh('input keyevent 4'); time.sleep(1); shot('raster-mit-player')
+    # Playlist: vom nächsten Album einen Song und dann das ganze Album anhängen
+    sh('input keyevent 4'); time.sleep(1); shot('raster-mit-player'); sh(f'input tap {w // 2} {int(h * 0.2)}'); time.sleep(1.5)
+    tap(text('Zur Playlist: Blaue Stunde - Lied 2'), what='Song anhängen'); tap(exact('Playlist'), what='Album anhängen'); time.sleep(2); sh('input keyevent 4'); time.sleep(1)
+    tap(exact('Playlist'), what='Playlist öffnen'); time.sleep(1.5); shot('playlist'); check('Playlist zeigt 3 + 1 + 3 Titel', bool(find(text('7 Titel'), 8)), session()); sh('input keyevent 4'); time.sleep(1)
     # Hintergrund und Benachrichtigung
     sh('input keyevent 3'); time.sleep(6); p1 = session(); time.sleep(3); p2 = session(); check('Spielt im Hintergrund weiter', playing(), p2)
     sh('cmd statusbar expand-notifications'); time.sleep(2); shot('benachrichtigung'); check('Player in der Benachrichtigung', bool(find(lambda a: 'Lied' in a['text'], 8))); sh('cmd statusbar collapse')
@@ -83,7 +86,7 @@ try:
         if find(exact('Widget hinzufügen'), 2): break
     shot('einstellungen'); tap(exact('Widget hinzufügen'), what='Widget hinzufügen'); time.sleep(2); shot('widget-dialog')
     tap(lambda a: a['text'].lower() in ('add to home screen', 'add', 'add automatically'), what='Dialog'); time.sleep(2); widget()
-    shot('widget'); check('Widget zeigt Titel und Pause', bool(find(exact('Pause'), 8)) and bool(find(lambda a: 'Lied' in a['text'], 5)))
+    shot('widget'); a = find(rid('play'), 3); say('       Widget:', re.findall(r'appWidgetMinWidth=\S+|appWidgetM\w+=\S+', sh('dumpsys appwidget'))[:4]); check('Widget zeigt Titel und Pause', bool(find(exact('Pause'), 8)) and bool(find(lambda a: 'Lied' in a['text'], 5)))
     tap(exact('Pause'), what='Pause'); check('Widget: Pause', wait(lambda: not playing(), 8), session()); time.sleep(1); shot('widget-pause')
     tap(exact('Abspielen'), what='Play'); check('Widget: Play', wait(playing, 10), session())
     t1 = session()[2]; tap(exact('Weiter'), what='Weiter'); check('Widget: Weiter', wait(lambda: session()[2] != t1, 10), f'{t1} -> {session()[2]}'); time.sleep(4); shot('widget-weiter')

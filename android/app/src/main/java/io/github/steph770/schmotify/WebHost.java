@@ -32,7 +32,7 @@ final class WebHost {
     static final String HOST = "appassets.androidplatform.net";
     static final String START = "https://" + HOST + "/Schmotify/index.html";
     static final String PACK = "/__app/pack";
-    /** An dieser Stelle der Web-App wird bruecke.js eingesetzt. */
+    /** An dieser Stelle der Web-App werden bruecke.js und playlist.js eingesetzt. */
     private static final String MARK = "(async function init() {";
     private static final String TAG = "Schmotify";
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
@@ -149,6 +149,7 @@ final class WebHost {
         if (html == null || !html.contains(MARK)) try (InputStream in = ctx.getAssets().open("web/index.html")) { html = read(in); }
         String bridge;
         try (InputStream in = ctx.getAssets().open("bruecke.js")) { bridge = read(in); }
+        try (InputStream in = ctx.getAssets().open("playlist.js")) { bridge += "\n" + read(in); }
         String head = "<script>try { delete Navigator.prototype.serviceWorker; localStorage.setItem('pw.src', '\"nas\"'); localStorage.setItem('pw.nasKey', JSON.stringify("
                 + JSONObject.quote(Config.key(ctx)) + ")); } catch (e) {}</script>";
         return html.replace("<head>", "<head>" + head).replace(MARK, bridge + "\n" + MARK);

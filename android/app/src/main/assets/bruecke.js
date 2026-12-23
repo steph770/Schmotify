@@ -7,7 +7,7 @@ const APP = window.SchmotifyApp;
 const N = {
   on: false,       // spielt der Android-Player (sonst das Audio-Element selbst, etwa bei der Demo)
   url: '', fresh: false,
-  qid: 0, seq: 0, blocks: [], idx: -1, // blocks: [{album, q, start}], q im Format von P.queue
+  qid: 0, seq: 0, blocks: [], idx: -1, // blocks: [{q, start}], q im Format von P.queue; ein Block ist die Playlist, die folgenden sind Alben der Auswahl
   pos: 0, at: 0, dur: 0, play: false, run: false, where: 'none', pack: null
 };
 const MAX_TRACKS = 700, MAX_ALBUMS = 60;
@@ -54,9 +54,9 @@ async function sendCover(a) {
   } catch {}
 }
 let coverRun = 0;
-async function sendCovers(blocks) { const no = ++coverRun; for (const b of blocks) { if (no !== coverRun) return; await sendCover(b.album); } }
+async function sendCovers(blocks) { const no = ++coverRun; for (const b of blocks) for (const a of new Set(b.q.map(x => x.album))) { if (no !== coverRun) return; await sendCover(a); } }
 
-const block = (a) => ({ album: a, q: a.tr.map(t => ({ album: a, track: t })), start: 0 });
+const block = (a) => ({ q: a.tr.map(t => ({ album: a, track: t })), start: 0 });
 // Die Alben, die nach diesem in der aktuellen Auswahl kommen
 function albumsAfter(a, used) {
   const k = st.view.findIndex(x => x.id === a.id), out = [];
@@ -73,6 +73,7 @@ function toItems(blocks) {
   }
   return out;
 }
+const lastAlbum = (b) => b.q[b.q.length - 1].album;
 const curBlock = () => N.blocks.findIndex(b => b.q === P.queue);
 
 async function startNative() {
@@ -83,12 +84,12 @@ async function startNative() {
   fire('play'); fire('timeupdate');
   if (known) { N.idx = known.start + i; APP.jump(N.idx, seq); syncTail(); return; }
   const a = P.cur.album;
-  const blocks = number([{ album: a, q, start: 0 }, ...(albumsAfter(a, q.length) || []).map(block)]);
+  const blocks = number([{ q, start: 0 }, ...(albumsAfter(lastAlbum({ q }), q.length) || []).map(block)]);
   await sendCover(a);
   if (seq !== N.seq) return; // inzwischen wurde etwas anderes gewählt
   N.blocks = blocks; N.qid = seq; N.idx = i;
   APP.play(JSON.stringify({ qid: seq, items: toItems(blocks) }), i, seq);
-  sendCovers(blocks.slice(1));
+  sendCovers(blocks);
 }
 
 // Andere Auswahl im Raster: nach dem laufenden Album geht es mit der neuen Auswahl weiter
@@ -97,10 +98,10 @@ function syncTail() { clearTimeout(tailT); tailT = setTimeout(syncTailNow, 1200)
 function syncTailNow() {
   const k = curBlock();
   if (!N.on || k < 0 || !st.lib || st.lib.demo) return;
-  const b = N.blocks[k], next = albumsAfter(b.album, b.q.length);
+  const b = N.blocks[k], next = albumsAfter(lastAlbum(b), b.q.length);
   if (!next) return; // laufendes Album ist nicht in der Auswahl, dann bleibt es bei der bisherigen Reihenfolge
   const had = N.blocks.slice(k + 1);
-  const enough = had.length >= Math.min(next.length, 15) && had.every((h, i) => next[i] && next[i].id === h.album.id);
+  const enough = had.length >= Math.min(next.length, 15) && had.every((h, i) => next[i] && next[i].id === h.q[0].album.id);
   if (enough) return;
   const fresh = next.map(block);
   const blocks = number([...N.blocks.slice(0, k + 1), ...fresh]);
@@ -115,7 +116,7 @@ applyFilters = (keep) => { webApplyFilters(keep); if (N.on) syncTail(); };
 const webNextAlbum = nextAlbum, webNext = next;
 nextAlbum = () => {
   if (!N.on) return webNextAlbum();
-  const k = curBlock(); return k >= 0 && N.blocks[k + 1] ? N.blocks[k + 1].album : null;
+  const k = curBlock(); return k >= 0 && N.blocks[k + 1] ? N.blocks[k + 1].q[0].album : null;
 };
 next = () => {
   if (!N.on) return webNext();
@@ -159,9 +160,9 @@ function restore() {
   const blocks = [];
   for (const x of q.items) {
     let b = blocks[blocks.length - 1];
-    if (!b || b.no !== x.b) blocks.push(b = { no: x.b, album: null, q: [], start: 0 });
+    if (!b || b.no !== x.b) blocks.push(b = { no: x.b, q: [], start: 0 });
     const hit = at.get(x.r) || { album: { id: 'alt', al: x.l, aa: x.a, ar: [x.a], g: [], y: 0, tr: [] }, track: { p: x.r, t: x.t, a: x.a, n: 0, d: 0, s: x.s } };
-    b.q.push(hit); b.album = b.album || hit.album;
+    b.q.push(hit);
   }
   N.on = true; N.fresh = false; N.blocks = number(blocks); N.qid = q.qid; N.seq = s.seq || 0; N.idx = -1;
   window.__schmo(s);
@@ -225,6 +226,7 @@ checkNASUpdate = async () => {
   checkedAt = Date.now();
   await webCheck();
   if (!st.lib && !IMP.running) { showImport(); $('apMsg').textContent = 'Die NAS antwortet gerade nicht oder die Bibliothek fehlt dort. Prüfe die Verbindung und versuche es noch einmal.'; }
+  try { N.where = JSON.parse(APP.state()).where || N.where; showWhere(); } catch {}
   if (NAS.newer && !IMP.running && st.lib && N.where === 'home') runImport(downloadPackFromNAS, { quiet: true });
 };
 

@@ -12,7 +12,7 @@ public class WidgetSchau extends Activity {
         f.setBackgroundColor(0xFF8FA3B5);
         setContentView(f);
         // Layout, x, y, Breite, Höhe in dp
-        int[][] v = {{0, 12, 60, 170, 80}, {2, 200, 60, 170, 180}, {1, 12, 260, 360, 84}, {3, 12, 360, 360, 180}, {4, 12, 560, 260, 280}, {3, 12, 160, 176, 90}};
+        int[][] v = {{5, 6, 40, 398, 92}, {5, 6, 140, 330, 64}, {0, 6, 214, 170, 80}, {2, 200, 214, 170, 180}, {1, 6, 404, 250, 74}, {3, 6, 488, 398, 180}, {4, 6, 678, 250, 240}};
         float d = getResources().getDisplayMetrics().density;
         for (int[] x : v) {
             FrameLayout c = new FrameLayout(this);
