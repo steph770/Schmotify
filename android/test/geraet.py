@@ -145,6 +145,7 @@ except Exception as e:
     import traceback; say('ABBRUCH', traceback.format_exc()); bad += 1; shot('abbruch')
 finally:
     lc = adb('logcat', '-d', '-v', 'time', t=120); open(os.path.join(OUT, 'logcat.txt'), 'w').write(lc)
-    crash = [l for l in lc.splitlines() if 'FATAL EXCEPTION' in l or ('AndroidRuntime' in l and 'E/' in l) or 'ForegroundServiceDid' in l or 'Uncaught (' in l]
+    # Nur Abstürze der App selbst zählen, nicht die des Testwerkzeugs
+    z = lc.splitlines(); crash = [l for i, l in enumerate(z) if ('AndroidRuntime' in l and 'Process: ' + PKG in l) or 'ANR in ' + PKG in l or 'ForegroundServiceDid' in l or ('CONSOLE' in l and 'Uncaught' in l)]
     check('Keine Abstürze', not crash, '\n'.join(crash[:40])); nas.kill(); open(os.path.join(OUT, 'nas-log.txt'), 'w').write('\n'.join(log()))
 say('Fehler:', bad); sys.exit(1 if bad else 0)

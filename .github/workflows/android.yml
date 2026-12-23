@@ -1,7 +1,7 @@
 name: Android-App
 on:
   push:
-    branches: [main, android-app]
+    branches: [main]
     paths: ['android/**', 'index.html', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
