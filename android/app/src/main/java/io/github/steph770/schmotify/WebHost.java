@@ -19,8 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 /**
@@ -35,7 +33,6 @@ final class WebHost {
     /** An dieser Stelle der Web-App werden bruecke.js und playlist.js eingesetzt. */
     private static final String MARK = "(async function init() {";
     private static final String TAG = "Schmotify";
-    private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
 
     private final Context ctx;
     private final Nas nas;
@@ -50,7 +47,7 @@ final class WebHost {
         String path = u.getEncodedPath() == null ? "/" : u.getEncodedPath();
         try {
             if (path.startsWith("/musik/")) return music(r, u);
-            if (path.equals(PACK)) return pack(r);
+            if (path.equals(PACK)) return pack(u);
             String name = u.getLastPathSegment();
             if (path.equals("/Schmotify/") || "index.html".equals(name)) return ok("text/html", page().getBytes(StandardCharsets.UTF_8));
             if (name != null && name.matches("[A-Za-z0-9-]+\\.(png|webmanifest)"))
@@ -64,7 +61,6 @@ final class WebHost {
 
     private WebResourceResponse music(WebResourceRequest r, Uri u) throws IOException {
         Map<String, String> h = new HashMap<>();
-        for (Map.Entry<String, String> e : r.getRequestHeaders().entrySet()) if (e.getKey().equalsIgnoreCase("range")) h.put("Range", e.getValue());
         boolean head = "HEAD".equals(r.getMethod());
         HttpURLConnection c = nas.open(u.getEncodedPath() + (u.getEncodedQuery() == null ? "" : "?" + u.getEncodedQuery()), head ? "HEAD" : "GET", h);
         int code = c.getResponseCode();
@@ -78,23 +74,18 @@ final class WebHost {
         return new WebResourceResponse("application/octet-stream", null, code, reason(code), out, in);
     }
 
-    /** Ausschnitt der heruntergeladenen Bibliotheksdatei. */
-    private WebResourceResponse pack(WebResourceRequest r) throws IOException {
-        String range = null;
-        for (Map.Entry<String, String> e : r.getRequestHeaders().entrySet()) if (e.getKey().equalsIgnoreCase("range")) range = e.getValue();
-        Matcher m = RANGE.matcher(range == null ? "" : range);
-        if (!m.matches()) return status(400, "Bad Request");
+    /**
+     * Ausschnitt der heruntergeladenen Bibliotheksdatei: ?von=...&bis=... (bis ausschließlich).
+     * Bewusst ohne Range-Kopfzeile, denn die wertet WebView selbst noch einmal aus und überspringt dann zu viel.
+     */
+    private WebResourceResponse pack(Uri u) throws IOException {
         try (RandomAccessFile f = new RandomAccessFile(packFile(), "r")) {
-            long a = Long.parseLong(m.group(1)), end = m.group(2).isEmpty() ? f.length() - 1 : Math.min(Long.parseLong(m.group(2)), f.length() - 1);
-            if (a > end || end - a > (16 << 20)) return status(416, "Range Not Satisfiable");
-            byte[] b = new byte[(int) (end - a + 1)];
+            long a = Long.parseLong(u.getQueryParameter("von")), end = Math.min(Long.parseLong(u.getQueryParameter("bis")), f.length());
+            if (a < 0 || a >= end || end - a > (16 << 20)) return status(400, "Bad Request");
+            byte[] b = new byte[(int) (end - a)];
             f.seek(a); f.readFully(b);
-            Map<String, String> h = new HashMap<>();
-            h.put("Content-Length", String.valueOf(b.length));
-            h.put("Content-Range", "bytes " + a + "-" + end + "/" + f.length());
-            h.put("Cache-Control", "no-store");
-            return new WebResourceResponse("application/octet-stream", null, 206, "Partial Content", h, new ByteArrayInputStream(b));
-        }
+            return ok("application/octet-stream", b);
+        } catch (NumberFormatException e) { return status(400, "Bad Request"); }
     }
 
     interface Progress { void at(long got, long total); }
@@ -180,7 +171,7 @@ final class WebHost {
     private static WebResourceResponse ok(String mime, byte[] b) {
         Map<String, String> h = new HashMap<>();
         h.put("Cache-Control", "no-store");
-        return new WebResourceResponse(mime, "utf-8", 200, "OK", h, new ByteArrayInputStream(b));
+        return new WebResourceResponse(mime, mime.startsWith("text/") ? "utf-8" : null, 200, "OK", h, new ByteArrayInputStream(b));
     }
     private static WebResourceResponse status(int code, String text) {
         return new WebResourceResponse("text/plain", "utf-8", code, reason(code), new HashMap<>(), new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));

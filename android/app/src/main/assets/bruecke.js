@@ -176,7 +176,7 @@ function packBlob(size) {
   const part = (i) => {
     let p = win.get(i);
     if (!p) {
-      p = fetch('/__app/pack', { headers: { Range: `bytes=${i * W}-${Math.min(size, (i + 1) * W) - 1}` }, cache: 'no-store' }).then(r => { if (r.status !== 206) throw new Error('Bibliotheksdatei nicht lesbar'); return r.arrayBuffer(); });
+      p = fetch(`/__app/pack?von=${i * W}&bis=${Math.min(size, (i + 1) * W)}`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('Bibliotheksdatei nicht lesbar'); return r.arrayBuffer(); });
       win.set(i, p);
       if (win.size > 4) win.delete(win.keys().next().value);
     }
