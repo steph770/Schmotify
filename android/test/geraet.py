@@ -102,7 +102,7 @@ try:
     # Playlist: vom nächsten Album einen Song und dann das ganze Album anhängen
     sh('input keyevent 4'); time.sleep(1); shot('raster-mit-player'); sh(f'input tap {w // 2} {int(h * 0.2)}'); time.sleep(1.5)
     tap(text('Zur Playlist: Blaue Stunde - Lied 2'), what='Song anhängen'); tap(exact('Album zur Playlist'), what='Album anhängen'); time.sleep(2); sh('input keyevent 4'); time.sleep(1)
-    tap(exact('Playlist anzeigen'), what='Playlist öffnen'); time.sleep(1.5); shot('playlist'); check('Playlist zeigt 3 + 1 + 3 Titel', bool(find(text('7 Titel'), 8)), session()); sh('input keyevent 4'); time.sleep(1)
+    tap(exact('Playlist anzeigen'), what='Playlist öffnen'); time.sleep(1.5); shot('playlist'); check('Playlist zeigt 3 + 1 + 3 Titel', bool(find(text('7 Titel'), 8)), session()); tap(exact('Leeren'), what='Leeren'); time.sleep(1.5); check('Leeren lässt nur den laufenden Titel übrig', bool(find(text('1 Titel'), 8)) and playing(), session()); sh('input keyevent 4'); time.sleep(1)
     if os.environ.get('TEIL') == 'gross': gross(); raise SystemExit
     # Hintergrund und Benachrichtigung
     sh('input keyevent 3'); time.sleep(6); p1 = session(); time.sleep(3); p2 = session(); check('Spielt im Hintergrund weiter', playing(), p2)
@@ -135,7 +135,7 @@ try:
     sh('input keyevent 187'); time.sleep(2); sh(f'input swipe {w // 2} {h // 2} {w // 2} 10 120'); time.sleep(3); check('App weggewischt: Musik läuft weiter', playing(), session()); widget()
     # Prozess beendet, Neustart über das Widget
     tap(exact('Pause'), what='Pause'); time.sleep(2); t2 = session(); adb('root'); time.sleep(3); adb('wait-for-device'); sh('input keyevent 3'); time.sleep(12); sh(f'kill -9 $(pidof {PKG})'); time.sleep(3)
-    say('       Prozess nach dem Beenden:', sh(f'pidof {PKG}').strip() or 'weg'); shot('widget-prozess-weg')
+    say('       Prozess nach dem Beenden:', sh(f'pidof {PKG}').strip() or 'weg'); widget(); shot('widget-prozess-weg')
     tap(exact('Abspielen'), 15, 'Play'); check('Widget startet die Musik nach dem Beenden neu', wait(playing, 20), f'{t2} -> {session()}'); time.sleep(2)
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('app-neu'); check('App zeigt nach dem Neustart den laufenden Titel', bool(find(lambda a: 'Lied' in a['text'], 10)))
     # Alle Widget-Größen
