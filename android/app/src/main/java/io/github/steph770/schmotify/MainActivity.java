@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.util.Log;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -184,6 +185,7 @@ public class MainActivity extends ComponentActivity {
                     long n = host.downloadPack(pathAndQuery, (got, total) -> packState("got", got, "total", total));
                     packState("size", n, "total", n);
                 } catch (Exception e) {
+                    Log.w("Schmotify", "Bibliothek laden", e);
                     try { tell(new JSONObject().put("pack", new JSONObject().put("err", String.valueOf(e.getMessage())))); } catch (JSONException ignored) { }
                 } finally { packBusy = false; }
             });

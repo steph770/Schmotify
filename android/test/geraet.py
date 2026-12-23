@@ -54,6 +54,17 @@ def widget():
     w, h = map(int, re.search(r'(\d+)x(\d+)', sh('wm size')).groups()); sh(f'input swipe {int(w * .9)} {h // 2} {int(w * .1)} {h // 2} 200'); time.sleep(1.5)
 def audio(ort, since): return [l for l in log()[since:] if f' {ort} GET ' in l and '.pwb' not in l and 'mit Schl' in l]
 
+def gross():
+    """Bibliothek in echter Größe: kommt beim Öffnen von selbst."""
+    w, h = map(int, re.search(r'(\d+)x(\d+)', sh('wm size')).groups())
+    sh(f'am force-stop {PKG}'); open(os.path.join(NASD, 'gross'), 'w').close(); wait(lambda: os.path.exists(os.path.join(NASD, 'gross.fertig')), 90)
+    say(f"       große Bibliothek: {os.path.getsize(os.path.join(NASD, 'Musik', 'schmotify-bibliothek.pwb')) / 1e6:.0f} MB"); t0 = time.time(); sh(f'am start -n {PKG}/.MainActivity')
+    for i in range(4): time.sleep(4); shot(f'gross-laden-{i}')
+    check('4000 Alben geladen', bool(find(text('4000 Alben'), 240)), f'{time.time() - t0:.0f} s'); time.sleep(4); shot('gross')
+    say('       Speicher:', ' '.join(re.findall(r'TOTAL PSS:\s+\d+', sh(f'dumpsys meminfo {PKG}'))))
+    sh(f'input tap {w // 6} {int(h * 0.2)}'); time.sleep(2); tap(exact('Abspielen'), what='Abspielen'); check('Spielt aus der großen Bibliothek', wait(lambda: playing() and 'Großes Lied' in session()[2], 25), session()); time.sleep(2); shot('gross-spielt')
+    sh(f'am force-stop {PKG}'); t0 = time.time(); sh(f'am start -n {PKG}/.MainActivity'); check('Neustart mit 4000 Alben', bool(find(text('4000 Alben'), 60)), f'{time.time() - t0:.0f} s')
+
 nas = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nas.py'), NASD, '4534', '4535'], stdout=subprocess.PIPE, text=True, env=dict(os.environ, SECS='60', BREMSE='45000'))
 nas.stdout.readline()
 try:
@@ -86,8 +97,9 @@ try:
     check('Musik kommt von zuhause', wait(lambda: audio('zuhause', a0), 10) and not audio('unterwegs', a0)); time.sleep(2); shot('spielt')
     # Playlist: vom nächsten Album einen Song und dann das ganze Album anhängen
     sh('input keyevent 4'); time.sleep(1); shot('raster-mit-player'); sh(f'input tap {w // 2} {int(h * 0.2)}'); time.sleep(1.5)
-    tap(text('Zur Playlist: Blaue Stunde - Lied 2'), what='Song anhängen'); tap(exact('Playlist'), what='Album anhängen'); time.sleep(2); sh('input keyevent 4'); time.sleep(1)
-    tap(exact('Playlist'), what='Playlist öffnen'); time.sleep(1.5); shot('playlist'); check('Playlist zeigt 3 + 1 + 3 Titel', bool(find(text('7 Titel'), 8)), session()); sh('input keyevent 4'); time.sleep(1)
+    tap(text('Zur Playlist: Blaue Stunde - Lied 2'), what='Song anhängen'); tap(exact('Album zur Playlist'), what='Album anhängen'); time.sleep(2); sh('input keyevent 4'); time.sleep(1)
+    tap(exact('Playlist anzeigen'), what='Playlist öffnen'); time.sleep(1.5); shot('playlist'); check('Playlist zeigt 3 + 1 + 3 Titel', bool(find(text('7 Titel'), 8)), session()); sh('input keyevent 4'); time.sleep(1)
+    if os.environ.get('TEIL') == 'gross': gross(); raise SystemExit
     # Hintergrund und Benachrichtigung
     sh('input keyevent 3'); time.sleep(6); p1 = session(); time.sleep(3); p2 = session(); check('Spielt im Hintergrund weiter', playing(), p2)
     sh('cmd statusbar expand-notifications'); time.sleep(2); shot('benachrichtigung'); check('Player in der Benachrichtigung', bool(find(lambda a: 'Lied' in a['text'], 8))); sh('cmd statusbar collapse')
@@ -118,24 +130,17 @@ try:
     # App wegwischen
     sh('input keyevent 187'); time.sleep(2); sh(f'input swipe {w // 2} {h // 2} {w // 2} 10 120'); time.sleep(3); check('App weggewischt: Musik läuft weiter', playing(), session()); widget()
     # Prozess beendet, Neustart über das Widget
-    tap(exact('Pause'), what='Pause'); time.sleep(2); t2 = session(); sh(f'am kill {PKG}'); time.sleep(3); pid = sh(f'pidof {PKG}').strip()
-    if pid: sh('su 0 kill -9 ' + pid); time.sleep(2)
+    tap(exact('Pause'), what='Pause'); time.sleep(2); t2 = session(); adb('root'); time.sleep(3); adb('wait-for-device'); sh('input keyevent 3'); time.sleep(12); sh(f'kill -9 $(pidof {PKG})'); time.sleep(3)
     say('       Prozess nach dem Beenden:', sh(f'pidof {PKG}').strip() or 'weg'); shot('widget-prozess-weg')
     tap(exact('Abspielen'), 15, 'Play'); check('Widget startet die Musik nach dem Beenden neu', wait(playing, 20), f'{t2} -> {session()}'); time.sleep(2)
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(5); shot('app-neu'); check('App zeigt nach dem Neustart den laufenden Titel', bool(find(lambda a: 'Lied' in a['text'], 10)))
     # Alle Widget-Größen
     say(adb('install', '-r', DEBUG, t=180).strip()); sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4); sh(f'am start -n {PKG}/.WidgetSchau'); time.sleep(9); shot('widget-groessen')
-    # Bibliothek in echter Größe: kommt beim Öffnen von selbst
-    say(adb('install', '-r', APK, t=180).strip()); sh(f'am force-stop {PKG}'); open(os.path.join(NASD, 'gross'), 'w').close(); wait(lambda: os.path.exists(os.path.join(NASD, 'gross.fertig')), 90)
-    say(f"       große Bibliothek: {os.path.getsize(os.path.join(NASD, 'Musik', 'schmotify-bibliothek.pwb')) / 1e6:.0f} MB"); t0 = time.time(); sh(f'am start -n {PKG}/.MainActivity')
-    check('4000 Alben geladen', bool(find(text('4000 Alben'), 240)), f'{time.time() - t0:.0f} s'); time.sleep(4); shot('gross')
-    say('       Speicher:', ' '.join(re.findall(r'TOTAL PSS:\s+\d+', sh(f'dumpsys meminfo {PKG}'))))
-    sh(f'input tap {w // 6} {int(h * 0.2)}'); time.sleep(2); tap(exact('Abspielen'), what='Abspielen'); check('Spielt aus der großen Bibliothek', wait(lambda: playing() and 'Großes Lied' in session()[2], 25), session()); time.sleep(2); shot('gross-spielt')
-    sh(f'am force-stop {PKG}'); t0 = time.time(); sh(f'am start -n {PKG}/.MainActivity'); check('Neustart mit 4000 Alben', bool(find(text('4000 Alben'), 60)), f'{time.time() - t0:.0f} s')
+    say(adb('install', '-r', APK, t=180).strip()); gross()
 except Exception as e:
     import traceback; say('ABBRUCH', traceback.format_exc()); bad += 1; shot('abbruch')
 finally:
     lc = adb('logcat', '-d', '-v', 'time', t=120); open(os.path.join(OUT, 'logcat.txt'), 'w').write(lc)
     crash = [l for l in lc.splitlines() if 'FATAL EXCEPTION' in l or ('AndroidRuntime' in l and 'E/' in l) or 'ForegroundServiceDid' in l or 'Uncaught (' in l]
-    check('Keine Abstürze', not crash, '\n'.join(crash[:40])); nas.kill()
+    check('Keine Abstürze', not crash, '\n'.join(crash[:40])); nas.kill(); open(os.path.join(OUT, 'nas-log.txt'), 'w').write('\n'.join(log()))
 say('Fehler:', bad); sys.exit(1 if bad else 0)

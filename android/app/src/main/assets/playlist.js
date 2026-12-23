@@ -47,7 +47,7 @@ $('playerSheet').insertAdjacentHTML('beforebegin', `<section class="sheet" id="l
   <div class="sh-body" id="listBody"></div></section>`);
 $('listClose').onclick = closeSheet;
 $('listClear').onclick = clearPlaylist;
-$('miniPrev').insertAdjacentHTML('beforebegin', `<button class="ib" id="miniList" aria-label="Playlist">${ICON_LIST}</button>`);
+$('miniPrev').insertAdjacentHTML('beforebegin', `<button class="ib" id="miniList" aria-label="Playlist anzeigen">${ICON_LIST}</button>`);
 $('miniList').onclick = (e) => {
   e.stopPropagation(); renderList(); openSheet('listSheet');
   const cur = $('listBody').querySelector('.cur'); if (cur) $('listBody').scrollTop = Math.max(0, cur.offsetTop - 160);
@@ -69,7 +69,7 @@ const webRenderAlbum = renderAlbum;
 renderAlbum = () => {
   webRenderAlbum();
   const a = shownAlbum; if (!a || (st.lib && st.lib.demo)) return;
-  $('alShuffle').insertAdjacentHTML('afterend', `<button class="btn sec" id="alAdd">${ICON_ADD} Playlist</button>`);
+  $('alShuffle').insertAdjacentHTML('afterend', `<button class="btn sec" id="alAdd" aria-label="Album zur Playlist">${ICON_ADD} Playlist</button>`);
   $('alAdd').onclick = () => enqueue(a.tr.map(t => ({ album: a, track: t })), a.al);
   $('albumBody').querySelectorAll('.trk').forEach(r => {
     const t = a.tr[+r.dataset.i];
