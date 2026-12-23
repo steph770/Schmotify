@@ -1,0 +1,50 @@
+plugins { id 'com.android.application' }
+
+def laufnummer = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'io.github.steph770.schmotify'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.steph770.schmotify'
+        minSdk 31
+        targetSdk 35
+        versionCode laufnummer
+        versionName "1.${laufnummer}"
+        // Von hier holt sich die App neue Fassungen der Oberfläche
+        buildConfigField 'String', 'WEB_APP', '"https://steph770.github.io/Schmotify/"'
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        // Fester Schlüssel, damit sich eine neue APK über die alte installieren lässt.
+        // Er liegt offen im Repo und schützt daher nicht vor fremden APKs: nur selbst gebaute installieren.
+        fest {
+            storeFile file('schmotify.keystore')
+            storePassword 'schmotify'
+            keyAlias 'schmotify'
+            keyPassword 'schmotify'
+        }
+    }
+    buildTypes {
+        release { minifyEnabled false; signingConfig signingConfigs.fest }
+        debug { signingConfig signingConfigs.fest }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    lint { abortOnError false; checkReleaseBuilds false }
+    sourceSets { main { assets.srcDirs += "$buildDir/web-assets" } }
+}
+
+// Die Web-App aus dem Hauptordner des Repos mit einpacken (für den ersten Start und ohne Netz)
+def webKopieren = tasks.register('webKopieren', Copy) {
+    from(rootProject.file('..')) { include 'index.html', '*.webmanifest', 'icon-*.png' }
+    into "$buildDir/web-assets/web"
+}
+tasks.named('preBuild') { dependsOn webKopieren }
+
+dependencies {
+    def media3 = '1.8.0'
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-session:$media3"
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'androidx.core:core:1.16.0'
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:clipToOutline="true" android:theme="@android:style/Theme.DeviceDefault"
+    android:orientation="horizontal" android:gravity="center_vertical" android:padding="8dp">
+    <ImageView android:id="@+id/cover" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:maxWidth="72dp" android:scaleType="fitCenter" android:background="@drawable/cover_ecken" android:clipToOutline="true" android:src="@drawable/ic_launcher_bild" android:contentDescription="Schmotify öffnen" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="horizontal">
+        <ImageView android:id="@+id/play" android:layout_width="40dp" android:layout_height="40dp" 
+            android:background="@drawable/taste_haupt" android:padding="9dp" android:src="@drawable/ic_play"
+            android:tint="#141414" android:contentDescription="Abspielen" />
+        <ImageView android:id="@+id/next" android:layout_width="36dp" android:layout_height="36dp" 
+            android:background="@drawable/taste" android:padding="7dp" android:src="@drawable/ic_next"
+            android:contentDescription="Weiter" />
+    </LinearLayout>
+</LinearLayout>

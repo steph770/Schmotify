@@ -1,0 +1,203 @@
+package io.github.steph770.schmotify;
+
+import android.annotation.SuppressLint;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+import com.google.common.util.concurrent.ListenableFuture;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Zeigt die Schmotify-Oberfläche und verbindet sie mit dem Abspieldienst. */
+public class MainActivity extends ComponentActivity {
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+    private final List<Consumer<PlaybackService>> pending = new ArrayList<>();
+    private WebView web;
+    private WebHost host;
+    @Nullable private ListenableFuture<MediaController> controller;
+    @Nullable private ValueCallback<Uri[]> fileWish;
+    private String loadedWith = "";
+    private volatile boolean packBusy;
+
+    private final ActivityResultLauncher<String[]> filePicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), u -> {
+        if (fileWish != null) fileWish.onReceiveValue(u == null ? null : new Uri[]{u});
+        fileWish = null;
+    });
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override protected void onCreate(@Nullable Bundle b) {
+        super.onCreate(b);
+        host = new WebHost(this);
+        web = new WebView(this);
+        web.setBackgroundColor(getColor(R.color.bg));
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, in) -> {
+            Insets i = in.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            v.setPadding(i.left, i.top, i.right, i.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setTextZoom(100);
+        web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);
+        web.addJavascriptInterface(new Bridge(), "SchmotifyApp");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return host.handle(r); }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                // Fremde Seiten gehören in den Browser und bekommen nie Zugriff auf die Brücke
+                if (r.getUrl().toString().startsWith(WebHost.START)) return false;
+                if (!WebHost.HOST.equals(r.getUrl().getHost())) try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (Exception ignored) { }
+                return true;
+            }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                if (fileWish != null) fileWish.onReceiveValue(null);
+                fileWish = cb;
+                filePicker.launch(new String[]{"*/*"});
+                return true;
+            }
+        });
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() { if (web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
+        });
+        PlaybackService.ui = json -> { if (web != null) web.evaluateJavascript("window.__schmo&&__schmo(" + json + ")", null); };
+        pool.execute(() -> host.refreshPage());
+        if (!Config.ready(this)) startActivity(new Intent(this, SetupActivity.class));
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        controller = new MediaController.Builder(this, new SessionToken(this, new ComponentName(this, PlaybackService.class))).buildAsync();
+        controller.addListener(() -> { flush(); if (PlaybackService.running != null) PlaybackService.running.push(null); }, getMainExecutor());
+        // Erst laden, wenn die Adressen stehen, und neu laden, wenn sie sich geändert haben
+        String now = Config.home(this) + "|" + Config.web(this) + "|" + Config.key(this);
+        if (Config.ready(this) && !now.equals(loadedWith)) { loadedWith = now; web.loadUrl(WebHost.START); }
+        web.onResume();
+    }
+
+    @Override protected void onStop() {
+        web.onPause();
+        if (controller != null) MediaController.releaseFuture(controller);
+        controller = null;
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        PlaybackService.ui = null;
+        pool.shutdownNow();
+        ((ViewGroup) web.getParent()).removeView(web);
+        web.destroy();
+        web = null;
+        super.onDestroy();
+    }
+
+    private void service(Consumer<PlaybackService> job) {
+        main.post(() -> { if (PlaybackService.running != null) job.accept(PlaybackService.running); else pending.add(job); });
+    }
+    private void flush() {
+        if (PlaybackService.running == null) return;
+        List<Consumer<PlaybackService>> l = new ArrayList<>(pending);
+        pending.clear();
+        for (Consumer<PlaybackService> j : l) j.accept(PlaybackService.running);
+    }
+    /** Antwort vom Dienst holen (die Brücke läuft auf einem eigenen Faden und darf kurz warten). */
+    private String ask(java.util.function.Function<PlaybackService, String> f) {
+        AtomicReference<String> out = new AtomicReference<>("null");
+        CountDownLatch done = new CountDownLatch(1);
+        service(p -> { out.set(f.apply(p)); done.countDown(); });
+        try { done.await(4, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+        return out.get();
+    }
+    private void tell(JSONObject o) { main.post(() -> { if (web != null) web.evaluateJavascript("window.__schmo&&__schmo(" + o + ")", null); }); }
+
+    /** Was die Oberfläche in der App aufrufen darf (window.SchmotifyApp). */
+    private final class Bridge {
+        @JavascriptInterface public void play(String json, int index, double seq) { service(p -> p.play(json, index, (long) seq)); }
+        @JavascriptInterface public void jump(int index, double seq) { service(p -> p.jump(index, (long) seq)); }
+        @JavascriptInterface public void resume() { service(PlaybackService::resume); }
+        @JavascriptInterface public void pause() { service(PlaybackService::pause); }
+        @JavascriptInterface public void seek(double ms) { service(p -> p.seek((long) ms)); }
+        @JavascriptInterface public void tail(double qid, int after, String json) { service(p -> p.tail((long) qid, after, json)); }
+        @JavascriptInterface public String queue() { return ask(PlaybackService::queueJson); }
+        @JavascriptInterface public String state() { return ask(p -> p.state(null)); }
+
+        @JavascriptInterface public void cover(String key, String base64) {
+            byte[] d;
+            try { d = Base64.decode(base64, Base64.DEFAULT); } catch (IllegalArgumentException e) { return; }
+            if (Covers.put(MainActivity.this, key, d)) main.post(() -> { if (PlaybackService.running != null) PlaybackService.running.coverArrived(key); });
+        }
+
+        @JavascriptInterface public void loadPack(String pathAndQuery) {
+            if (packBusy || !pathAndQuery.startsWith("/musik/")) return;
+            packBusy = true;
+            pool.execute(() -> {
+                try {
+                    long n = host.downloadPack(pathAndQuery, (got, total) -> packState("got", got, "total", total));
+                    packState("size", n, "total", n);
+                } catch (Exception e) {
+                    try { tell(new JSONObject().put("pack", new JSONObject().put("err", String.valueOf(e.getMessage())))); } catch (JSONException ignored) { }
+                } finally { packBusy = false; }
+            });
+        }
+        private void packState(String k, long v, String k2, long v2) {
+            try { tell(new JSONObject().put("pack", new JSONObject().put(k, v).put(k2, v2))); } catch (JSONException ignored) { }
+        }
+        @JavascriptInterface public void dropPack() { host.packFile().delete(); }
+
+        @JavascriptInterface public String addresses() {
+            try { return new JSONObject().put("home", Config.home(MainActivity.this)).put("web", Config.web(MainActivity.this)).toString(); } catch (JSONException e) { return "{}"; }
+        }
+        @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
+        @JavascriptInterface public void openSetup() { main.post(() -> startActivity(new Intent(MainActivity.this, SetupActivity.class))); }
+        @JavascriptInterface public boolean addWidget() {
+            AppWidgetManager m = AppWidgetManager.getInstance(MainActivity.this);
+            if (!m.isRequestPinAppWidgetSupported()) return false;
+            main.post(() -> m.requestPinAppWidget(new ComponentName(MainActivity.this, PlayerWidget.class), null, null));
+            return true;
+        }
+    }
+}

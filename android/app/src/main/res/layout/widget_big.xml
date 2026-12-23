@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:clipToOutline="true" android:theme="@android:style/Theme.DeviceDefault">
+    <ImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:src="@drawable/ic_launcher_bild" android:contentDescription="Schmotify öffnen" />
+    <LinearLayout android:id="@+id/unten" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:orientation="vertical"
+        android:background="@drawable/schatten" android:paddingStart="14dp" android:paddingEnd="12dp" android:paddingTop="28dp" android:paddingBottom="12dp">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="18sp" android:textColor="#FFFFFF" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" android:text="Schmotify" />
+        <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="14sp" android:textColor="#E6FFFFFF" android:maxLines="1" android:ellipsize="end" android:text="" />
+        <TextView android:id="@+id/album" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="13sp" android:textColor="#B3FFFFFF" android:maxLines="1" android:ellipsize="end" android:text="" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="8dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/prev" android:layout_width="44dp" android:layout_height="44dp" 
+            android:background="@drawable/taste" android:padding="9dp" android:src="@drawable/ic_prev"
+            android:contentDescription="Zurück" />
+        <ImageView android:id="@+id/play" android:layout_width="54dp" android:layout_height="54dp" android:layout_marginStart="6dp" android:layout_marginEnd="6dp"
+            android:background="@drawable/taste_haupt" android:padding="13dp" android:src="@drawable/ic_play"
+            android:tint="#141414" android:contentDescription="Abspielen" />
+        <ImageView android:id="@+id/next" android:layout_width="44dp" android:layout_height="44dp" 
+            android:background="@drawable/taste" android:padding="9dp" android:src="@drawable/ic_next"
+            android:contentDescription="Weiter" />
+        <FrameLayout android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1">
+            <ImageView android:id="@+id/where" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="end|center_vertical" android:alpha="0.7" android:src="@drawable/ic_home" />
+        </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

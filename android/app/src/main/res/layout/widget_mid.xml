@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:clipToOutline="true" android:theme="@android:style/Theme.DeviceDefault"
+    android:orientation="horizontal" android:gravity="center_vertical" android:padding="12dp">
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="46" android:gravity="center">
+    <ImageView android:id="@+id/cover" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:scaleType="fitCenter" android:background="@drawable/cover_ecken" android:clipToOutline="true" android:src="@drawable/ic_launcher_bild" android:contentDescription="Schmotify öffnen" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="54" android:orientation="vertical" android:gravity="center_vertical" android:layout_marginStart="12dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="vertical" android:gravity="center_vertical">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="16sp" android:textColor="#FFFFFF" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" android:text="Schmotify" />
+        <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="13sp" android:textColor="#D9FFFFFF" android:maxLines="1" android:ellipsize="end" android:text="" />
+        <TextView android:id="@+id/album" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="12sp" android:textColor="#A6FFFFFF" android:maxLines="1" android:ellipsize="end" android:text="" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/prev" android:layout_width="38dp" android:layout_height="38dp" 
+            android:background="@drawable/taste" android:padding="8dp" android:src="@drawable/ic_prev"
+            android:contentDescription="Zurück" />
+        <ImageView android:id="@+id/play" android:layout_width="46dp" android:layout_height="46dp" android:layout_marginStart="6dp" android:layout_marginEnd="6dp"
+            android:background="@drawable/taste_haupt" android:padding="11dp" android:src="@drawable/ic_play"
+            android:tint="#141414" android:contentDescription="Abspielen" />
+        <ImageView android:id="@+id/next" android:layout_width="38dp" android:layout_height="38dp" 
+            android:background="@drawable/taste" android:padding="8dp" android:src="@drawable/ic_next"
+            android:contentDescription="Weiter" />
+        <FrameLayout android:layout_width="0dp" android:layout_height="38dp" android:layout_weight="1">
+            <ImageView android:id="@+id/where" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="end|center_vertical" android:alpha="0.7" android:src="@drawable/ic_home" />
+        </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

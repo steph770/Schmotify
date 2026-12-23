@@ -1,0 +1,5 @@
+<resources>
+    <string name="verbindung">Verbindung</string>
+    <string name="kanal">Wiedergabe</string>
+    <string name="widget_text">Cover, Titel und Tasten für die laufende Musik</string>
+</resources>

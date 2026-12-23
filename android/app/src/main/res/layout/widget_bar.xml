@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:clipToOutline="true" android:theme="@android:style/Theme.DeviceDefault"
+    android:orientation="horizontal" android:gravity="center_vertical" android:padding="8dp">
+    <ImageView android:id="@+id/cover" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true" android:maxWidth="84dp" android:scaleType="fitCenter" android:background="@drawable/cover_ecken" android:clipToOutline="true" android:src="@drawable/ic_launcher_bild" android:contentDescription="Schmotify öffnen" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="10dp" android:layout_marginEnd="4dp">
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="14sp" android:textColor="#FFFFFF" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:text="Schmotify" />
+        <TextView android:id="@+id/artist" android:layout_width="match_parent" android:layout_height="wrap_content" 
+            android:textSize="12sp" android:textColor="#C8FFFFFF" android:maxLines="1" android:ellipsize="end" android:text="" />
+    </LinearLayout>
+    <ImageView android:id="@+id/prev" android:layout_width="34dp" android:layout_height="34dp" 
+            android:background="@drawable/taste" android:padding="7dp" android:src="@drawable/ic_prev"
+            android:contentDescription="Zurück" />
+    <ImageView android:id="@+id/play" android:layout_width="40dp" android:layout_height="40dp" android:layout_marginStart="2dp" android:layout_marginEnd="2dp"
+            android:background="@drawable/taste_haupt" android:padding="9dp" android:src="@drawable/ic_play"
+            android:tint="#141414" android:contentDescription="Abspielen" />
+    <ImageView android:id="@+id/next" android:layout_width="34dp" android:layout_height="34dp" 
+            android:background="@drawable/taste" android:padding="7dp" android:src="@drawable/ic_next"
+            android:contentDescription="Weiter" />
+</LinearLayout>
