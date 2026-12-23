@@ -51,7 +51,7 @@ public class MainActivity extends ComponentActivity {
     private WebHost host;
     @Nullable private ListenableFuture<MediaController> controller;
     @Nullable private ValueCallback<Uri[]> fileWish;
-    private String loadedWith = "";
+    private String loadedWith;
     private volatile boolean packBusy;
 
     private final ActivityResultLauncher<String[]> filePicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), u -> {
@@ -113,9 +113,9 @@ public class MainActivity extends ComponentActivity {
         super.onStart();
         controller = new MediaController.Builder(this, new SessionToken(this, new ComponentName(this, PlaybackService.class))).buildAsync();
         controller.addListener(() -> { flush(); if (PlaybackService.running != null) PlaybackService.running.push(null); }, getMainExecutor());
-        // Erst laden, wenn die Adressen stehen, und neu laden, wenn sie sich geändert haben
+        // Neu laden, wenn sich die Adressen geändert haben
         String now = Config.home(this) + "|" + Config.web(this) + "|" + Config.key(this);
-        if (Config.ready(this) && !now.equals(loadedWith)) { loadedWith = now; web.loadUrl(WebHost.START); }
+        if (!now.equals(loadedWith)) { loadedWith = now; web.loadUrl(WebHost.START); }
         web.onResume();
     }
 

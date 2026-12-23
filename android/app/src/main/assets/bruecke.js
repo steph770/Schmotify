@@ -225,7 +225,7 @@ let checkedAt = 0;
 checkNASUpdate = async () => {
   checkedAt = Date.now();
   await webCheck();
-  if (!st.lib && !IMP.running) { showImport(); $('apMsg').textContent = 'Die NAS antwortet gerade nicht oder die Bibliothek fehlt dort. Prüfe die Verbindung und versuche es noch einmal.'; }
+  if (!st.lib && !IMP.running) { showImport(); $('apMsg').textContent = !S.key ? 'Trage zuerst die Verbindung zu deiner NAS ein.' : 'Die NAS antwortet gerade nicht oder die Bibliothek fehlt dort. Prüfe die Verbindung und versuche es noch einmal.'; }
   try { N.where = JSON.parse(APP.state()).where || N.where; showWhere(); } catch {}
   if (NAS.newer && !IMP.running && st.lib && N.where === 'home') runImport(downloadPackFromNAS, { quiet: true });
 };
@@ -238,7 +238,9 @@ S.src = 'nas';
 const welcome = document.querySelector('#empty .welcome');
 welcome.innerHTML = `<h1>Schmo<span>tify</span></h1><p id="apMsg">Verbinde mit der NAS …</p><div class="progress" id="apBar"><i></i></div>
   <div class="btnrow"><button class="btn" id="apLoad">Bibliothek laden</button><button class="btn sec" id="apSetup">Verbindung</button></div>`;
-$('apLoad').onclick = () => { $('apMsg').textContent = 'Verbinde mit der NAS …'; runImport(downloadPackFromNAS); };
+$('apLoad').onclick = () => {
+  if (!S.key) return APP.openSetup();
+  $('apMsg').textContent = 'Verbinde mit der NAS …'; runImport(downloadPackFromNAS); };
 $('apSetup').onclick = () => APP.openSetup();
 function showImport() {
   const m = $('apMsg'), b = $('apBar');

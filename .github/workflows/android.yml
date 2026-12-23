@@ -48,6 +48,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: /usr/bin/python3 android/test/geraet.py pruefung aus/Schmotify.apk aus/Schmotify-test.apk

@@ -61,17 +61,29 @@ try:
     say('Android', sh('getprop ro.build.version.release').strip(), '· WebView', re.search(r'versionName=(\S+)', sh('dumpsys package com.google.android.webview') + 'versionName=?').group(1))
     adb('logcat', '-c'); say(adb('install', '-r', APK, t=180).strip())
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4)
-    # Einrichten
+    # Der Emulator ist kurz nach dem Start überlastet: warten, bis die Seite wirklich lesbar ist
+    if not find(rid('home'), 150): raise RuntimeError('Verbindungsseite erscheint nicht')
+    # Zurück ohne Eingabe darf nicht ins Leere führen
+    sh('input keyevent 4'); check('Zurück ohne Eingabe: Hinweis statt leerer Seite', bool(find(text('Trage zuerst'), 40))); shot('ohne-verbindung'); tap(exact('Verbindung'), 20, 'Verbindung')
+    def fill(f, v):
+        for _ in range(6):
+            tap(rid(f), 30, 'Feld ' + f); sh('input keyevent 123'); sh('input keyevent ' + ' '.join(['67'] * 45)); sh(f"input text '{v}'"); sh('input keyevent 111'); time.sleep(1)
+            a = find(rid(f), 15)
+            if a and a['text'] == v: return
+        raise RuntimeError('Feld lässt sich nicht ausfüllen: ' + f)
     for f, v in (('home', '10.0.2.2:4534'), ('web', 'http://10.0.2.2:4535'), ('key', 'falscher-schluessel-0000')):
-        tap(rid(f), 20, 'Feld ' + f); sh(f"input text '{v}'"); sh('input keyevent 111'); time.sleep(0.7)
+        fill(f, v)
     shot('verbindung'); tap(rid('save'), what='Speichern'); check('Falscher Schlüssel wird erkannt', bool(find(text('passt nicht'), 15))); shot('falscher-schluessel')
-    tap(rid('key'), what='Schlüssel'); sh('input keyevent 123'); sh('input keyevent ' + ' '.join(['67'] * 30)); sh(f"input text '{KEY}'"); sh('input keyevent 111'); time.sleep(0.5)
+    fill('key', KEY)
     tap(rid('save'), what='Speichern')
-    check('Bibliothek geladen', bool(find(text('5 Alben'), 40))); time.sleep(3); shot('alben')
+    ok = bool(find(text('5 Alben'), 60)); check('Bibliothek geladen', ok); time.sleep(3); shot('alben')
+    if not ok: raise RuntimeError('ohne Bibliothek hat der Rest keinen Sinn')
     # Abspielen: erstes Cover antippen
     w, h = map(int, re.search(r'(\d+)x(\d+)', sh('wm size')).groups())
     a0 = len(log()); sh(f'input tap {w // 6} {int(h * 0.2)}'); time.sleep(1.5); shot('album')
-    tap(exact('Abspielen'), what='Abspielen'); check('Spielt', wait(playing), session()); check('Musik kommt von zuhause', wait(lambda: audio('zuhause', a0), 10) and not audio('unterwegs', a0)); time.sleep(2); shot('spielt')
+    tap(exact('Abspielen'), what='Abspielen'); ok = wait(playing, 30); check('Spielt', ok, session())
+    if not ok: raise RuntimeError('spielt nicht')
+    check('Musik kommt von zuhause', wait(lambda: audio('zuhause', a0), 10) and not audio('unterwegs', a0)); time.sleep(2); shot('spielt')
     # Playlist: vom nächsten Album einen Song und dann das ganze Album anhängen
     sh('input keyevent 4'); time.sleep(1); shot('raster-mit-player'); sh(f'input tap {w // 2} {int(h * 0.2)}'); time.sleep(1.5)
     tap(text('Zur Playlist: Blaue Stunde - Lied 2'), what='Song anhängen'); tap(exact('Playlist'), what='Album anhängen'); time.sleep(2); sh('input keyevent 4'); time.sleep(1)
