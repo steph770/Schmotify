@@ -25,8 +25,12 @@ def mid(a): x = list(map(int, re.findall(r'\d+', a['bounds']))); return (x[0] + 
 def find(pred, wait=15):
     end = time.time() + wait
     while time.time() < end:
-        for a in nodes():
+        l = nodes()
+        for a in l:
             if pred(a): return a
+        # Hängt sich im Emulator der Startbildschirm auf, legt Android eine Meldung über alles
+        for a in l:
+            if a['text'] == 'Wait' and any('responding' in x['text'] for x in l): x, y = mid(a); sh(f'input tap {x} {y}')
         time.sleep(0.5)
 def tap(pred, wait=15, what=''):
     a = find(pred, wait)
@@ -68,7 +72,7 @@ def gross():
 nas = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nas.py'), NASD, '4534', '4535'], stdout=subprocess.PIPE, text=True, env=dict(os.environ, SECS='60', BREMSE='45000'))
 nas.stdout.readline()
 try:
-    sh('settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
+    time.sleep(40); sh('settings put global hide_error_dialogs 1; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0')
     say('Android', sh('getprop ro.build.version.release').strip(), '· WebView', re.search(r'versionName=(\S+)', sh('dumpsys package com.google.android.webview') + 'versionName=?').group(1))
     adb('logcat', '-c'); say(adb('install', '-r', APK, t=180).strip())
     sh(f'am start -n {PKG}/.MainActivity'); time.sleep(4)
