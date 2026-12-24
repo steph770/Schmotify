@@ -33,7 +33,10 @@ import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -46,7 +49,7 @@ import org.json.JSONObject;
 /** Zeigt die Schmotify-Oberfläche und verbindet sie mit dem Abspieldienst. */
 public class MainActivity extends ComponentActivity {
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newFixedThreadPool(2);
+    private final ExecutorService pool = Executors.newCachedThreadPool();
     private final List<Consumer<PlaybackService>> pending = new ArrayList<>();
     private WebView web;
     private WebHost host;
@@ -54,6 +57,9 @@ public class MainActivity extends ComponentActivity {
     @Nullable private ValueCallback<Uri[]> fileWish;
     private String loadedWith;
     private volatile boolean packBusy;
+    static boolean visible;            // Oberfläche ist gerade zu sehen
+    private volatile boolean pageNew;  // neuere Oberfläche liegt bereit
+    private long looked, hidden;       // zuletzt nach Updates gesehen, zuletzt verlassen
 
     private final ActivityResultLauncher<String[]> filePicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), u -> {
         if (fileWish != null) fileWish.onReceiveValue(u == null ? null : new Uri[]{u});
@@ -106,7 +112,7 @@ public class MainActivity extends ComponentActivity {
             @Override public void handleOnBackPressed() { if (web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
         });
         PlaybackService.ui = json -> { if (web != null) web.evaluateJavascript("window.__schmo&&__schmo(" + json + ")", null); };
-        pool.execute(() -> host.refreshPage());
+        Update.ui = this::tell;
         if (b == null && !Config.ready(this)) setup(); // b != null: Android baut die Seite nur neu auf
     }
 
@@ -116,11 +122,18 @@ public class MainActivity extends ComponentActivity {
         controller.addListener(() -> { flush(); if (PlaybackService.running != null) PlaybackService.running.push(null); }, getMainExecutor());
         // Neu laden, wenn sich die Adressen geändert haben
         String now = Config.home(this) + "|" + Config.web(this) + "|" + Config.key(this);
-        if (!now.equals(loadedWith)) { loadedWith = now; web.loadUrl(WebHost.START); }
+        visible = true;
+        if (pageNew && System.currentTimeMillis() - hidden > 60_000) loadedWith = null; // neuere Oberfläche beim Zurückkommen zeigen
+        if (System.currentTimeMillis() - looked > 3 * 3600_000L) {
+            looked = System.currentTimeMillis();
+            pool.execute(() -> { if (host.refreshPage()) pageNew = true; if (!Update.check()) looked = 0; });
+        }
+        if (!now.equals(loadedWith)) { loadedWith = now; pageNew = false; web.loadUrl(WebHost.START); }
         web.onResume();
     }
 
     @Override protected void onStop() {
+        visible = false; hidden = System.currentTimeMillis();
         web.onPause();
         if (controller != null) MediaController.releaseFuture(controller);
         controller = null;
@@ -129,6 +142,7 @@ public class MainActivity extends ComponentActivity {
 
     @Override protected void onDestroy() {
         PlaybackService.ui = null;
+        Update.ui = null;
         pool.shutdownNow();
         ((ViewGroup) web.getParent()).removeView(web);
         web.destroy();
@@ -198,6 +212,52 @@ public class MainActivity extends ComponentActivity {
         @JavascriptInterface public String addresses() {
             try { return new JSONObject().put("home", Config.home(MainActivity.this)).put("web", Config.web(MainActivity.this)).toString(); } catch (JSONException e) { return "{}"; }
         }
+        /* Abspielgeräte */
+        @JavascriptInterface public void findDevices(String extra) {
+            pool.execute(() -> {
+                Map<String, String> known = devices();
+                List<String> hosts = new ArrayList<>(known.values());
+                if (!extra.trim().isEmpty()) hosts.add(extra.trim().replaceAll("[^A-Za-z0-9.:_-]", ""));
+                Upnp.discover(MainActivity.this, hosts, 4000, d -> {
+                    synchronized (Bridge.this) { Map<String, String> k = devices(); k.put(d.name, d.location); Config.prefs(MainActivity.this).edit().putString("devs", new JSONObject(k).toString()).apply(); }
+                    try { tell(new JSONObject().put("dev", new JSONObject().put("name", d.name).put("model", d.model).put("id", d.id).put("loc", d.location).put("wiim", d.wiim()))); } catch (JSONException ignored) { }
+                });
+                try { tell(new JSONObject().put("devEnd", true)); } catch (JSONException ignored) { }
+            });
+        }
+        private Map<String, String> devices() {
+            Map<String, String> m = new HashMap<>();
+            try { JSONObject o = new JSONObject(Config.prefs(MainActivity.this).getString("devs", "{}")); for (Iterator<String> i = o.keys(); i.hasNext(); ) { String k = i.next(); m.put(k, o.getString(k)); } } catch (JSONException ignored) { }
+            return m;
+        }
+        /** Leere Adresse heißt: am Handy abspielen. */
+        @JavascriptInterface public void output(String location) {
+            if (location.isEmpty()) { service(p -> p.output(null, true)); return; }
+            pool.execute(() -> {
+                try {
+                    Upnp.Device d = Upnp.describe(location);
+                    if (d.transport == null) throw new java.io.IOException("kein Player");
+                    service(p -> p.output(d, true));
+                } catch (Exception e) {
+                    Log.w("Schmotify", "Abspielgerät", e);
+                    service(p -> p.push("Das Gerät antwortet nicht"));
+                }
+            });
+        }
+        @JavascriptInterface public void volume(int steps) { service(p -> p.volume(steps)); }
+
+        /* Updates */
+        @JavascriptInterface public void ready() { host.pageReady(); }
+        @JavascriptInterface public String update() { return String.valueOf(Update.offer()); }
+        @JavascriptInterface public void checkUpdate() { pool.execute(() -> { if (host.refreshPage()) pageNew = true; if (!Update.check()) main.post(() -> { if (PlaybackService.running != null) PlaybackService.running.push("GitHub ist gerade nicht erreichbar"); }); }); }
+        @JavascriptInterface public void installUpdate() {
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                main.post(() -> startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))));
+                return;
+            }
+            pool.execute(() -> Update.install(getApplicationContext()));
+        }
+
         @JavascriptInterface public String version() { return BuildConfig.VERSION_NAME; }
         @JavascriptInterface public void openSetup() { main.post(MainActivity.this::setup); }
         @JavascriptInterface public boolean addWidget() {

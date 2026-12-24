@@ -16,9 +16,14 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -30,7 +35,7 @@ final class WebHost {
     static final String HOST = "appassets.androidplatform.net";
     static final String START = "https://" + HOST + "/Schmotify/index.html";
     static final String PACK = "/__app/pack";
-    /** An dieser Stelle der Web-App werden bruecke.js und playlist.js eingesetzt. */
+    /** An dieser Stelle der Web-App werden die Teile aus teile.json eingesetzt. */
     private static final String MARK = "(async function init() {";
     private static final String TAG = "Schmotify";
 
@@ -130,35 +135,95 @@ final class WebHost {
 
     /* ---------- Die Web-App ---------- */
 
-    private File savedPage() { return new File(ctx.getFilesDir(), "index.html"); }
+    /** Ordner mit der nachgeladenen Oberfläche. */
+    private File saved() { return new File(ctx.getFilesDir(), "oberflaeche"); }
 
-    private String page() throws IOException {
+    private String asset(String name) throws IOException { try (InputStream in = ctx.getAssets().open(name)) { return read(in); } }
+    private static String file(File f) throws IOException { try (InputStream in = new FileInputStream(f)) { return read(in); } }
+
+    private boolean useSaved() {
         SharedPreferences p = Config.prefs(ctx);
-        String html = null;
         // Nach einem App-Update gilt wieder die mitgelieferte Fassung, bis eine neuere geladen ist
-        if (p.getInt("page_app", 0) == BuildConfig.VERSION_CODE && savedPage().exists()) try (InputStream in = new FileInputStream(savedPage())) { html = read(in); }
-        if (html == null || !html.contains(MARK)) try (InputStream in = ctx.getAssets().open("web/index.html")) { html = read(in); }
-        String bridge;
-        try (InputStream in = ctx.getAssets().open("bruecke.js")) { bridge = read(in); }
-        try (InputStream in = ctx.getAssets().open("playlist.js")) { bridge += "\n" + read(in); }
-        String head = "<script>try { delete Navigator.prototype.serviceWorker; localStorage.setItem('pw.src', '\"nas\"'); localStorage.setItem('pw.nasKey', JSON.stringify("
-                + JSONObject.quote(Config.key(ctx)) + ")); } catch (e) {}</script>";
-        return html.replace("<head>", "<head>" + head).replace(MARK, bridge + "\n" + MARK);
+        if (p.getInt("ui_app", 0) != BuildConfig.VERSION_CODE || !new File(saved(), "teile.json").exists()) return false;
+        // Ist die nachgeladene Fassung zweimal hintereinander nicht bis zum Ende gestartet, taugt sie nichts
+        if (p.getInt("ui_tries", 0) >= 2) {
+            Log.w(TAG, "Nachgeladene Oberfläche startet nicht, nehme die mitgelieferte");
+            p.edit().putInt("ui_app", 0).putInt("ui_tries", 0).putString("ui_bad", stamp()).apply();
+            return false;
+        }
+        return true;
     }
 
-    /** Im Hintergrund nach einer neueren Oberfläche sehen, sie gilt ab dem nächsten Start. */
-    void refreshPage() {
+    private String stamp() { try { return new JSONObject(file(new File(saved(), "teile.json"))).getString("stand"); } catch (Exception e) { return ""; } }
+
+    /** Die Oberfläche ist vollständig gestartet. */
+    void pageReady() { Config.prefs(ctx).edit().putInt("ui_tries", 0).apply(); }
+
+    private String page() throws IOException {
+        boolean own = useSaved();
+        if (own) Config.prefs(ctx).edit().putInt("ui_tries", Config.prefs(ctx).getInt("ui_tries", 0) + 1).commit();
+        String html = own ? file(new File(saved(), "index.html")) : asset("web/index.html");
+        StringBuilder parts = new StringBuilder();
         try {
-            HttpURLConnection c = Nas.connect(BuildConfig.WEB_APP + "index.html", "GET", null);
-            try {
-                if (c.getResponseCode() != 200) return;
-                String s = read(c.getInputStream());
-                if (!s.contains(MARK) || !s.trim().endsWith("</html>")) return;
-                File t = new File(savedPage().getPath() + ".tmp");
-                try (FileOutputStream o = new FileOutputStream(t)) { o.write(s.getBytes(StandardCharsets.UTF_8)); }
-                if (t.renameTo(savedPage())) Config.prefs(ctx).edit().putInt("page_app", BuildConfig.VERSION_CODE).apply();
-            } finally { c.disconnect(); }
-        } catch (IOException ignored) { }
+            JSONArray names = new JSONObject(own ? file(new File(saved(), "teile.json")) : asset("teile.json")).getJSONArray("teile");
+            for (int i = 0; i < names.length(); i++) parts.append(own ? file(new File(saved(), names.getString(i))) : asset(names.getString(i))).append('\n');
+        } catch (JSONException e) { throw new IOException(e); }
+        String head = "<script>try { delete Navigator.prototype.serviceWorker; localStorage.setItem('pw.src', '\"nas\"'); localStorage.setItem('pw.nasKey', JSON.stringify("
+                + JSONObject.quote(Config.key(ctx)) + ")); } catch (e) {}</script>";
+        return html.replace("<head>", "<head>" + head).replace(MARK, parts + "APP.ready();\n" + MARK);
+    }
+
+    /**
+     * Im Hintergrund nach einer neueren Oberfläche sehen. Alle Teile gehören zusammen und werden an ihrer Prüfsumme erkannt,
+     * deshalb gilt die neue Fassung nur, wenn alle vollständig da sind. Liefert true, wenn eine bereitliegt.
+     */
+    boolean refreshPage() {
+        SharedPreferences p = Config.prefs(ctx);
+        try {
+            JSONObject t = new JSONObject(new String(get(BuildConfig.KANAL + "web/teile.json", 50_000), StandardCharsets.UTF_8));
+            String stand = t.getString("stand");
+            boolean own = p.getInt("ui_app", 0) == BuildConfig.VERSION_CODE;
+            if (t.getInt("api") > BuildConfig.API) return false; // braucht erst eine neuere App
+            if (stand.equals(own ? stamp() : new JSONObject(asset("teile.json")).optString("stand")) || stand.equals(p.getString("ui_bad", ""))) return false;
+            File neu = new File(ctx.getFilesDir(), "oberflaeche-neu");
+            clear(neu); neu.mkdirs();
+            JSONObject sums = t.getJSONObject("pruefsummen");
+            for (Iterator<String> i = sums.keys(); i.hasNext(); ) {
+                String n = i.next();
+                if (!n.matches("[a-z-]+\\.(html|js)")) return false;
+                byte[] b = get(BuildConfig.KANAL + "web/" + n + "?s=" + sums.getString(n).substring(0, 12), 4 << 20);
+                if (!sha(b).equals(sums.getString(n))) return false; // Teile passen nicht zusammen, beim nächsten Mal wieder
+                write(new File(neu, n), b);
+            }
+            if (!file(new File(neu, "index.html")).contains(MARK)) return false;
+            write(new File(neu, "teile.json"), t.toString().getBytes(StandardCharsets.UTF_8));
+            clear(saved());
+            if (!neu.renameTo(saved())) return false;
+            p.edit().putInt("ui_app", BuildConfig.VERSION_CODE).putInt("ui_tries", 0).apply();
+            return true;
+        } catch (IOException | JSONException e) { Log.i(TAG, "Oberfläche nachsehen: " + e); return false; }
+    }
+
+    private static void clear(File d) { File[] l = d.listFiles(); if (l != null) for (File f : l) f.delete(); d.delete(); }
+    private static void write(File f, byte[] b) throws IOException { try (FileOutputStream o = new FileOutputStream(f)) { o.write(b); } }
+    private static String sha(byte[] b) {
+        try {
+            StringBuilder s = new StringBuilder();
+            for (byte x : MessageDigest.getInstance("SHA-256").digest(b)) s.append(String.format("%02x", x));
+            return s.toString();
+        } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
+    /** Kleine Datei aus dem Netz, höchstens max Bytes. */
+    static byte[] get(String url, int max) throws IOException {
+        HttpURLConnection c = Nas.connect(url, "GET", null);
+        try {
+            if (c.getResponseCode() != 200) throw new IOException("Antwort " + c.getResponseCode());
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            byte[] b = new byte[1 << 15];
+            try (InputStream in = c.getInputStream()) { for (int n; (n = in.read(b)) > 0; ) { o.write(b, 0, n); if (o.size() > max) throw new IOException("zu groß"); } }
+            return o.toByteArray();
+        } finally { c.disconnect(); }
     }
 
     private static String read(InputStream in) throws IOException {

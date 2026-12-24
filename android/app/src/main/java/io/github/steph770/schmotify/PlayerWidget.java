@@ -25,14 +25,14 @@ public class PlayerWidget extends AppWidgetProvider {
     @Override public void onUpdate(Context c, AppWidgetManager m, int[] ids) { m.updateAppWidget(ids, build(c)); }
 
     /** Zustand merken und alle Widgets neu zeichnen, aber nur, wenn sich etwas Sichtbares geändert hat. */
-    static void save(Context c, @Nullable MediaItem item, boolean playing, Nas.Where where) {
+    static void save(Context c, @Nullable MediaItem item, boolean playing, String where) {
         SharedPreferences p = Config.prefs(c);
         String t = item == null ? "" : String.valueOf(item.mediaMetadata.title), a = item == null ? "" : String.valueOf(item.mediaMetadata.artist),
                 l = item == null ? "" : String.valueOf(item.mediaMetadata.albumTitle), ck = PlaybackService.ck(item);
         String sum = t + "\n" + a + "\n" + l + "\n" + ck + "\n" + playing + "\n" + where + "\n" + Covers.file(c, ck.isEmpty() ? "-" : ck).lastModified();
         if (sum.equals(p.getString("w_sum", null))) return;
         p.edit().putString("w_sum", sum).putString("w_title", t).putString("w_artist", a).putString("w_album", l).putString("w_ck", ck)
-                .putBoolean("w_play", playing).putString("w_where", where.name()).apply();
+                .putBoolean("w_play", playing).putString("w_where", where).apply();
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         int[] ids = m.getAppWidgetIds(new ComponentName(c, PlayerWidget.class));
         if (ids.length > 0) m.updateAppWidget(ids, build(c));
@@ -67,10 +67,10 @@ public class PlayerWidget extends AppWidgetProvider {
                 v.setTextViewText(R.id.album, album);
                 v.setViewVisibility(R.id.album, album.isEmpty() ? View.GONE : View.VISIBLE);
             }
-            boolean known = !where.equals("NONE"), home = where.equals("HOME");
+            boolean known = !where.equals("NONE"), home = where.equals("HOME"), out = where.equals("OUT");
             v.setViewVisibility(R.id.where, known ? View.VISIBLE : wide ? View.GONE : View.INVISIBLE);
-            v.setImageViewResource(R.id.where, home ? R.drawable.ic_home : R.drawable.ic_web);
-            v.setContentDescription(R.id.where, home ? "Musik kommt aus dem Heimnetz" : "Musik kommt über das Internet");
+            v.setImageViewResource(R.id.where, out ? R.drawable.ic_speaker : home ? R.drawable.ic_home : R.drawable.ic_web);
+            v.setContentDescription(R.id.where, out ? "Musik läuft am WiiM" : home ? "Musik kommt aus dem Heimnetz" : "Musik kommt über das Internet");
         }
         v.setImageViewResource(R.id.play, playing ? R.drawable.ic_pause : R.drawable.ic_play);
         v.setContentDescription(R.id.play, playing ? "Pause" : "Abspielen");

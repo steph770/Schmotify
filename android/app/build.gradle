@@ -1,6 +1,7 @@
 plugins { id 'com.android.application' }
 
-def laufnummer = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+// -PplusEins baut für den Test die nächste Version
+def laufnummer = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger() + (project.hasProperty('plusEins') ? 1 : 0)
 
 android {
     namespace 'io.github.steph770.schmotify'
@@ -11,8 +12,10 @@ android {
         targetSdk 35
         versionCode laufnummer
         versionName "1.${laufnummer}"
-        // Von hier holt sich die App neue Fassungen der Oberfläche
-        buildConfigField 'String', 'WEB_APP', '"https://steph770.github.io/Schmotify/"'
+        // Erhöhen, sobald die Teile aus teile.json neue Funktionen der App brauchen (dort dieselbe Zahl eintragen)
+        buildConfigField 'int', 'API', '2'
+        // Von hier holt sich die App neue Fassungen von sich und ihrer Oberfläche
+        buildConfigField 'String', 'KANAL', '"https://raw.githubusercontent.com/steph770/Schmotify/android-apk/"'
     }
     buildFeatures { buildConfig true }
     signingConfigs {
@@ -27,7 +30,7 @@ android {
     }
     buildTypes {
         release { minifyEnabled false; signingConfig signingConfigs.fest }
-        debug { signingConfig signingConfigs.fest }
+        debug { signingConfig signingConfigs.fest; buildConfigField 'String', 'KANAL', '"http://10.0.2.2:4536/"' }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     lint { abortOnError false; checkReleaseBuilds false }

@@ -53,7 +53,10 @@ public class PlaybackService extends MediaSessionService {
     @Nullable static Consumer<String> ui;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private ExoPlayer player;
+    private ExoPlayer phone;      // spielt am Handy
+    private Player player;        // spielt gerade: phone oder ein WiimPlayer
+    private boolean finding;      // zuletzt benutzter WiiM wird noch gesucht
+    @Nullable private Runnable afterFinding;
     private MediaSession session;
     private Nas nas;
     private Queue queue = new Queue();
@@ -78,11 +81,11 @@ public class PlaybackService extends MediaSessionService {
                     @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
                         if (info.exception instanceof HttpDataSource.InvalidResponseCodeException && ((HttpDataSource.InvalidResponseCodeException) info.exception).responseCode < 500) return C.TIME_UNSET;
                         long d = super.getRetryDelayMsFor(info);
-                        if (info.errorCount == 3) main.post(() -> { if (player.getPlaybackState() == Player.STATE_BUFFERING) push("NAS nicht erreichbar, ich versuche es weiter"); });
+                        if (info.errorCount == 3) main.post(() -> { if (phone.getPlaybackState() == Player.STATE_BUFFERING) push("NAS nicht erreichbar, ich versuche es weiter"); });
                         return d == C.TIME_UNSET ? d : Math.min(300L * info.errorCount, 3000);
                     }
                 });
-        player = new ExoPlayer.Builder(this)
+        phone = new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(sources)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
                 .setHandleAudioBecomingNoisy(true)
@@ -91,6 +94,7 @@ public class PlaybackService extends MediaSessionService {
                 // Großzügig vorladen, damit kurze Funklöcher und der Wechsel der Adresse nicht zu hören sind
                 .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(60_000, 240_000, 1500, 3000).setTargetBufferBytes(48 << 20).build())
                 .build();
+        player = phone;
         session = new MediaSession.Builder(this, player)
                 .setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setCallback(new MediaSession.Callback() {
@@ -106,6 +110,7 @@ public class PlaybackService extends MediaSessionService {
         queue = Queue.load(this);
         List<MediaItem> l = items(queue.items, 0);
         if (!l.isEmpty()) player.setMediaItems(l, Math.min(prefs().getInt("idx", 0), l.size() - 1), prefs().getLong("pos", 0));
+        findLastOutput();
     }
 
     private SharedPreferences prefs() { return Config.prefs(this); }
@@ -136,16 +141,18 @@ public class PlaybackService extends MediaSessionService {
         main.removeCallbacksAndMessages(null);
         nas.removeListener(netChanged);
         player.removeListener(listener);
-        PlayerWidget.save(this, player.getCurrentMediaItem(), false, nas.shown());
+        PlayerWidget.save(this, player.getCurrentMediaItem(), false, place());
         running = null;
         session.release();
-        player.release();
+        if (player != phone) player.release();
+        phone.release();
         super.onDestroy();
     }
 
     /* ---------- Befehle der Oberfläche ---------- */
 
     void play(String json, int index, long seq) {
+        if (finding) { afterFinding = () -> play(json, index, seq); return; }
         this.seq = seq;
         try { queue = Queue.parse(json); } catch (JSONException e) { Log.e(TAG, "Warteschlange", e); return; }
         queue.save(this);
@@ -203,11 +210,12 @@ public class PlaybackService extends MediaSessionService {
         }
         queue.save(this);
         savePosition();
-        PlayerWidget.save(this, player.getCurrentMediaItem(), showsPlaying(), nas.shown());
+        PlayerWidget.save(this, player.getCurrentMediaItem(), showsPlaying(), place());
         push(null);
     }
 
     void jump(int index, long seq) {
+        if (finding) { afterFinding = () -> jump(index, seq); return; }
         this.seq = seq;
         if (index < 0 || index >= player.getMediaItemCount()) return;
         clearTrouble();
@@ -216,13 +224,14 @@ public class PlaybackService extends MediaSessionService {
     }
 
     void resume() {
+        if (finding) { afterFinding = this::resume; return; }
         clearTrouble();
         if (player.getPlaybackState() == Player.STATE_ENDED) player.seekToDefaultPosition(0);
         if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare();
         player.play();
     }
 
-    void pause() { clearTrouble(); player.pause(); }
+    void pause() { afterFinding = null; clearTrouble(); player.pause(); }
     void seek(long ms) { player.seekTo(ms); push(null); }
 
     /** Alles nach diesem Titel ersetzen (neue Auswahl im Raster), der laufende Titel spielt ungestört weiter. */
@@ -238,12 +247,70 @@ public class PlaybackService extends MediaSessionService {
         } catch (JSONException e) { Log.e(TAG, "Warteschlange", e); }
     }
 
+    /* ---------- Abspielgerät ---------- */
+
+    @Nullable WiimPlayer wiim() { return player instanceof WiimPlayer ? (WiimPlayer) player : null; }
+
+    /** Woher oder wohin die Musik läuft, für das Symbol im Widget. */
+    private String place() { return wiim() != null ? "OUT" : nas.shown().name(); }
+
+    /** Abspielgerät wechseln, null ist das Handy. Musik und Stelle wandern mit. */
+    void output(@Nullable Upnp.Device d, boolean keepPlaying) {
+        WiimPlayer w = wiim();
+        if (d == null ? w == null : w != null && w.device.id.equals(d.id)) { push(null); return; }
+        boolean play = keepPlaying && showsPlaying();
+        int at = player.getCurrentMediaItemIndex();
+        long pos = Math.max(0, player.getCurrentPosition());
+        Player old = player;
+        clearTrouble();
+        old.removeListener(listener);
+        old.pause();
+        player = d == null ? phone : new WiimPlayer(this, d, new WiimPlayer.Events() {
+            @Override public void note(String text) { push(text); }
+            @Override public void lost(String text) { if (wiim() != null) { output(null, false); push(text + ", die Musik ist wieder am Handy"); } }
+        });
+        List<MediaItem> l = items(queue.items, 0);
+        if (!l.isEmpty()) { player.setMediaItems(l, Math.min(at, l.size() - 1), pos); player.prepare(); }
+        if (old == phone) { phone.stop(); phone.clearMediaItems(); } else old.release();
+        player.addListener(listener);
+        session.setPlayer(player);
+        prefs().edit().putString("out", d == null ? "" : d.location).putLong("out_at", System.currentTimeMillis()).apply();
+        if (play && !l.isEmpty()) player.play();
+        PlayerWidget.save(this, player.getCurrentMediaItem(), showsPlaying(), place());
+        push(null);
+    }
+
+    void volume(int steps) {
+        if (wiim() == null) return;
+        for (int i = 0; i < Math.min(Math.abs(steps), 4); i++) if (steps > 0) player.increaseDeviceVolume(0); else player.decreaseDeviceVolume(0);
+        push(null);
+    }
+
+    /** War vor Kurzem ein WiiM in Benutzung, dort weitermachen. Antwortet er nicht, bleibt es beim Handy. */
+    private void findLastOutput() {
+        String loc = prefs().getString("out", "");
+        if (loc.isEmpty() || Upnp.wifi(this) == null || System.currentTimeMillis() - prefs().getLong("out_at", 0) > 2 * 3600_000L) return;
+        finding = true;
+        new Thread(() -> {
+            Upnp.Device d = null;
+            try { d = Upnp.describe(loc); } catch (java.io.IOException e) { Log.i(TAG, "WiiM nicht da: " + e); }
+            final Upnp.Device f = d;
+            main.post(() -> {
+                if (running != this) return;
+                finding = false;
+                if (f != null && f.transport != null) output(f, false);
+                Runnable r = afterFinding; afterFinding = null;
+                if (r != null) r.run();
+            });
+        }).start();
+    }
+
     String queueJson() { return queue.json(); }
 
     /** Ein Cover ist eingetroffen: betrifft es den laufenden Titel, Widget und Benachrichtigung auffrischen. */
     void coverArrived(String key) {
         MediaItem m = player.getCurrentMediaItem();
-        if (m != null && key.equals(ck(m))) PlayerWidget.save(this, m, showsPlaying(), nas.shown());
+        if (m != null && key.equals(ck(m))) PlayerWidget.save(this, m, showsPlaying(), place());
     }
 
     static String ck(@Nullable MediaItem m) { return m == null || m.mediaMetadata.extras == null ? "" : m.mediaMetadata.extras.getString("ck", ""); }
@@ -256,6 +323,7 @@ public class PlaybackService extends MediaSessionService {
             String ck = o.optString("ck");
             android.os.Bundle x = new android.os.Bundle();
             x.putString("ck", ck);
+            x.putLong("s", o.optLong("s"));
             MediaMetadata.Builder md = new MediaMetadata.Builder().setTitle(o.optString("t")).setArtist(o.optString("a")).setAlbumTitle(o.optString("l"))
                     .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setExtras(x);
             if (!ck.isEmpty()) md.setArtworkUri(Covers.uri(this, ck));
@@ -278,7 +346,7 @@ public class PlaybackService extends MediaSessionService {
             return new JSONObject().put("qid", queue.id).put("seq", seq).put("idx", player.getCurrentMediaItemIndex()).put("n", player.getMediaItemCount())
                     .put("pos", Math.max(0, player.getCurrentPosition())).put("dur", d == C.TIME_UNSET ? 0 : d)
                     .put("play", showsPlaying()).put("run", player.isPlaying())
-                    .put("where", nas.shown().name().toLowerCase()).put("err", error == null ? JSONObject.NULL : error).toString();
+                    .put("where", nas.shown().name().toLowerCase()).put("out", wiim() == null ? JSONObject.NULL : wiim().device.name).put("outId", wiim() == null ? JSONObject.NULL : wiim().device.id).put("vol", wiim() == null ? -1 : wiim().volume()).put("err", error == null ? JSONObject.NULL : error).toString();
         } catch (JSONException e) { return "{}"; }
     }
 
@@ -289,18 +357,18 @@ public class PlaybackService extends MediaSessionService {
     }
 
     private final Runnable ticker = new Runnable() {
-        @Override public void run() { savePosition(); push(null); if (player.isPlaying()) main.postDelayed(this, 10_000); }
+        @Override public void run() { savePosition(); push(null); if (wiim() != null) prefs().edit().putLong("out_at", System.currentTimeMillis()).apply(); if (player.isPlaying()) main.postDelayed(this, 10_000); }
     };
 
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onEvents(Player p, Player.Events e) {
             if (e.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
                 savePosition();
-                PlayerWidget.save(PlaybackService.this, p.getCurrentMediaItem(), showsPlaying(), nas.shown());
+                PlayerWidget.save(PlaybackService.this, p.getCurrentMediaItem(), showsPlaying(), place());
                 push(null);
                 main.removeCallbacks(ticker);
                 if (p.isPlaying()) { skipped = 0; retries = 0; main.postDelayed(ticker, 10_000); }
-            } else if (e.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_TIMELINE_CHANGED)) push(null);
+            } else if (e.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_DEVICE_VOLUME_CHANGED)) push(null);
         }
         @Override public void onPlayerError(PlaybackException e) { trouble(e); }
     };
@@ -312,7 +380,7 @@ public class PlaybackService extends MediaSessionService {
     private final Runnable again = () -> { if (waiting) { waiting = false; if (player.getPlaybackState() == Player.STATE_IDLE) player.prepare(); } };
     private final Runnable netChanged = () -> {
         if (waiting) again.run();
-        PlayerWidget.save(this, player.getCurrentMediaItem(), showsPlaying(), nas.shown());
+        PlayerWidget.save(this, player.getCurrentMediaItem(), showsPlaying(), place());
         push(null);
     };
 

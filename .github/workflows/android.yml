@@ -1,7 +1,7 @@
 name: Android-App
 on:
   push:
-    branches: [main]
+    branches: [main, android-app]
     paths: ['android/**', 'index.html', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
@@ -19,21 +19,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.14.3 }
       - name: APK bauen
-        run: gradle -p android assembleRelease assembleDebug --no-daemon --console=plain
-      - run: |
+        run: |
           mkdir -p aus
+          gradle -p android assembleRelease assembleDebug --no-daemon --console=plain
           cp android/app/build/outputs/apk/release/*.apk aus/Schmotify.apk
           cp android/app/build/outputs/apk/debug/*.apk aus/Schmotify-test.apk
+      - name: Nächste Version für den Update-Test
+        run: |
+          gradle -p android assembleDebug -PplusEins --no-daemon --console=plain
+          cp android/app/build/outputs/apk/debug/*.apk aus/Schmotify-plus.apk
       - uses: actions/upload-artifact@v4
         with: { name: Schmotify-APK, path: aus/ }
-      # Zweig "android-apk" enthält immer nur die letzte fertige APK
-      - name: APK ablegen
-        run: bash android/test/ablegen.sh android-apk aus/Schmotify.apk
 
   testen:
     needs: bauen
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { teil: [alles, neu] }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -43,6 +47,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get update -q && sudo apt-get install -yq ffmpeg python3-pil
       - uses: reactivecircus/android-emulator-runner@v2
+        env: { TEIL: '${{ matrix.teil }}' }
         with:
           api-level: 35
           target: google_apis
@@ -52,9 +57,31 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: /usr/bin/python3 android/test/geraet.py pruefung aus/Schmotify.apk aus/Schmotify-test.apk
+          script: /usr/bin/python3 android/test/geraet.py pruefung aus/Schmotify.apk aus/Schmotify-test.apk aus/Schmotify-plus.apk
+      - if: always()
+        run: cp pruefung/nas/wiim.txt pruefung/ || true
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: Pruefung, path: 'pruefung/*.*' }
-      - if: always() && github.ref_name != 'main'
-        run: bash android/test/ablegen.sh android-pruefung pruefung/*.*
+        with: { name: 'Pruefung-${{ matrix.teil }}', path: 'pruefung/*.*' }
+
+  # Beim Entwickeln: Bilder und Protokolle in einem eigenen Zweig ablegen
+  ansehen:
+    if: always() && github.ref_name != 'main'
+    needs: testen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: alles }
+      - run: rm -f alles/Schmotify-APK/*-test.apk alles/Schmotify-APK/*-plus.apk; bash android/test/ablegen.sh android-pruefung alles/*
+
+  # Nur geprüfte Fassungen kommen auf die Handys
+  veroeffentlichen:
+    if: github.ref_name == 'main'
+    needs: testen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: Schmotify-APK, path: aus }
+      - run: bash android/test/veroeffentlichen.sh
