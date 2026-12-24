@@ -23,9 +23,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Spielt über einen Netzwerkplayer (WiiM) statt am Handy. Der WiiM holt jedes Lied selbst von der NAS, das Handy schickt
@@ -54,7 +53,8 @@ final class WiimPlayer extends SimpleBasePlayer {
     private final Events events;
     private final String base;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ScheduledExecutorService io = Executors.newSingleThreadScheduledExecutor();
+    // Getrennte Fäden: Befehle und Lautstärke warten nie auf eine langsame Statusabfrage
+    private final ExecutorService io = Executors.newSingleThreadExecutor(), eye = Executors.newSingleThreadExecutor(), knob = Executors.newSingleThreadExecutor();
     private final PowerManager.WakeLock cpu;
     private final WifiManager.WifiLock wifi;
 
@@ -72,6 +72,8 @@ final class WiimPlayer extends SimpleBasePlayer {
     private volatile long token;
     private volatile int volume = -1;
     private long volumeQuiet;
+    private int turns;                   // zählt Änderungen der Lautstärke
+    private boolean asking;              // eine Statusabfrage läuft noch
     private boolean released;
     private static int counter = (int) (System.currentTimeMillis() / 1000 % 1_000_000);
 
@@ -198,7 +200,7 @@ final class WiimPlayer extends SimpleBasePlayer {
         released = true; token++;
         main.removeCallbacksAndMessages(null);
         if (loaded) io.execute(() -> { try { transport("Stop"); } catch (IOException ignored) { } });
-        io.shutdown();
+        io.shutdown(); eye.shutdown(); knob.shutdown();
         if (cpu.isHeld()) cpu.release();
         if (wifi.isHeld()) wifi.release();
         return done();
@@ -210,10 +212,13 @@ final class WiimPlayer extends SimpleBasePlayer {
     private void change(int by) {
         if (volume < 0 || device.control == null) return;
         volume = Math.max(0, Math.min(100, volume + by));
-        volumeQuiet = now() + 2500;
+        volumeQuiet = now() + 2000; turns++;
         int v = volume;
         // Bei schnellem Tippen zählt nur der letzte Wert
-        run(() -> { if (v == volume) Upnp.call(device.control, device.controlType, "SetVolume", "Channel", "Master", "DesiredVolume", "" + v); }, false);
+        knob.execute(() -> {
+            if (v != volume) return;
+            try { Upnp.call(device.control, device.controlType, "SetVolume", "Channel", "Master", "DesiredVolume", "" + v); } catch (IOException e) { Log.w(TAG, "WiiM Lautstärke: " + e); }
+        });
     }
 
     /* ---------- Mit dem Gerät sprechen ---------- */
@@ -311,16 +316,20 @@ final class WiimPlayer extends SimpleBasePlayer {
 
     private void ask() {
         if (released) return;
+        if (asking) { soon(300); return; }
+        asking = true;
         long t = token;
+        int u = turns;
         boolean withVolume = polls++ % 3 == 0;
-        io.execute(() -> {
+        boolean mine = loaded;
+        eye.execute(() -> {
             try {
-                Map<String, String> s = transport("GetTransportInfo"), p = loaded ? transport("GetPositionInfo") : null;
+                Map<String, String> s = transport("GetTransportInfo"), p = mine ? transport("GetPositionInfo") : null;
                 String v = withVolume && device.control != null ? Upnp.call(device.control, device.controlType, "GetVolume", "Channel", "Master").get("CurrentVolume") : null;
-                main.post(() -> answer(t, s, p, v));
+                main.post(() -> { asking = false; answer(t, s, p, u == turns ? v : null); });
             } catch (IOException e) {
                 Log.i(TAG, "WiiM antwortet nicht: " + e);
-                main.post(this::failed);
+                main.post(() -> { asking = false; failed(); });
             }
         });
         long left = length() - posNow();
@@ -330,7 +339,12 @@ final class WiimPlayer extends SimpleBasePlayer {
 
     private void failed() {
         if (released) return;
-        if (++fails >= 4 && now() - lastOk > 15_000) { fails = 0; events.lost(device.name + " ist nicht erreichbar"); }
+        if (++fails >= 4 && now() - lastOk > 15_000) {
+            fails = 0;
+            // Was das Gerät seit dem letzten Lebenszeichen gemacht hat, wissen wir nicht: dort weiter, wo es zuletzt sicher war
+            pos = Math.max(0, posNow() - (running ? now() - lastOk : 0)); at = now(); running = false;
+            events.lost(device.name + " ist nicht erreichbar");
+        }
     }
 
     private void answer(long t, Map<String, String> s, @Nullable Map<String, String> p, @Nullable String v) {

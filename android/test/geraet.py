@@ -108,13 +108,15 @@ def wiim():
     tap(exact('Abspielen'), what='Play'); check('Widget: Play am WiiM', wait(lambda: seen('PLAY', i), 8) and wait(playing, 10)); time.sleep(5)
     key('pause'); check('Pause am Gerät selbst kommt in der App an', wait(lambda: not playing(), 20), session()); key('weiter'); check('Weiterspielen am Gerät auch', wait(playing, 30), session())
     i = len(wl()); key('fremd'); check('Spielt der WiiM etwas anderes, hält sich die App heraus', wait(lambda: not playing(), 30) and not seen('STOP', i) and not seen('LADE', i), wl()[i:]); time.sleep(2)
-    app(); tap(exact('Abspielen'), what='Play'); check('… und übernimmt erst auf Wunsch wieder', wait(lambda: seen('SPIELT', i), 15), session()); time.sleep(6)
+    app()
+    if find(exact('Widget hinzufügen'), 3): sh('input keyevent 4'); time.sleep(1)
+    tap(exact('Abspielen'), what='Play'); check('… und übernimmt erst auf Wunsch wieder', wait(lambda: seen('SPIELT', i), 15), session()); time.sleep(6)
     i = len(wl()); tap(exact('Abspielgerät'), what='Abspielgerät'); time.sleep(1); p0 = session(); a = len(log()); tap(exact('Dieses Handy'), what='Dieses Handy') if find(exact('Dieses Handy'), 3) else tap(text('Dieses Handy'), what='Dieses Handy')
     check('Zurück am Handy: Musik läuft dort weiter', wait(lambda: audio('zuhause', a) and playing(), 20), f'{p0} -> {session()}'); check('… und der WiiM ist still', wait(lambda: seen('STOP', i) or seen('PAUSE', i), 8), wl()[i:])
     i = len(wl()); tap(text('WiiM Wohnzimmer'), what='WiiM wählen'); check('Noch einmal zum WiiM', wait(lambda: seen('SPIELT', i), 20)); time.sleep(4)
     sh(f'am force-stop {PKG}'); time.sleep(1); app(); check('Nach dem Neustart ist der WiiM noch gewählt', bool(find(text('WiiM Wohnzimmer'), 25))); shot('neustart-wiim')
     i = len(wl()); tap(exact('Abspielen'), what='Play'); check('… und spielt', wait(lambda: seen('SPIELT', i), 20), session()); time.sleep(3)
-    key('aus'); check('WiiM vom Netz: Musik ist pausiert wieder am Handy', wait(lambda: not playing(), 90) and wait(lambda: not find(text('WiiM Wohnzimmer'), 1), 20), session()); time.sleep(1); shot('wiim-weg'); os.remove(os.path.join(NASD, 'wiim.aus'))
+    key('aus'); check('WiiM vom Netz: Musik ist pausiert wieder am Handy', wait(lambda: not playing(), 90) and wait(lambda: not find(exact('WiiM Wohnzimmer'), 1), 20), session()); time.sleep(1); shot('wiim-weg'); os.remove(os.path.join(NASD, 'wiim.aus'))
 
 def updates():
     """Oberfläche und App erneuern sich aus dem Update-Kanal."""
