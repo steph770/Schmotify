@@ -1,0 +1,17 @@
+{
+ "api": 2,
+ "teile": [
+  "bruecke.js",
+  "playlist.js",
+  "geraete.js",
+  "update.js"
+ ],
+ "pruefsummen": {
+  "index.html": "767ed74a92eb811139eec89b3ab6a11cd018bf9635bd2ec727dbbaa2197f9eaf",
+  "bruecke.js": "def36767a5659307ea01ac36b6088974dfa2e85f46976588948c883dd1de55dc",
+  "playlist.js": "4a88a543e008646804a4bd1c652d9f3d65893de72880d4d04dd2b6a16546a94a",
+  "geraete.js": "784267cfcdb5c0b370cb06585be56d6147f95d356b9f33d352537e52b406c0ec",
+  "update.js": "b113d8ee13f66710ec96352a35604234ba7326dbe302dffa88d5032140c351c1"
+ },
+ "stand": "c442d3673f1e9e3e"
+}
